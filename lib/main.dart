@@ -1,10 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' show FontFeature;
 
 import 'package:alarm/alarm.dart';
+import 'package:android_intent_plus/android_intent.dart';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
@@ -17,6 +21,213 @@ const Color kAccent = Color(0xFFE8A87C); // soft amber
 const Color kNavy = Color(0xFF060D1F); // dark navy
 const Color kGlass = Color(0x14FFFFFF); // faint see-through fill
 const Color kGlassBorder = Color(0x40FFFFFF); // thin see-through outline
+
+// ---------- theme: Material 3 colour tokens ----------
+// The k... colors above are the Daylight brand colours (the ringing screen
+// always uses them). Everything else reads the c... tokens below, which map to
+// a full Material 3 ColorScheme: dark, light, or the phone's wallpaper colours.
+final ValueNotifier<int> themeModeN = ValueNotifier<int>(0); // 0 dark, 1 light, 2 system
+final ValueNotifier<bool> dotMatrixN = ValueNotifier<bool>(true);
+final ValueNotifier<bool> expressiveN = ValueNotifier<bool>(true);
+final ValueNotifier<bool> dynamicN = ValueNotifier<bool>(false); // wallpaper colours
+bool gLight = false; // worked out in WakeUpApp.build
+ColorScheme gScheme =
+    ColorScheme.fromSeed(seedColor: kAccent, brightness: Brightness.dark);
+
+// The dynamic_color package may hand us a ColorScheme from a different
+// library than ours, so copy its colours into our own ColorScheme.
+ColorScheme? wallpaperScheme(dynamic d, Brightness brightness) {
+  if (d == null) return null;
+  try {
+    return ColorScheme(
+      brightness: brightness,
+      primary: d.primary as Color,
+      onPrimary: d.onPrimary as Color,
+      primaryContainer: d.primaryContainer as Color,
+      onPrimaryContainer: d.onPrimaryContainer as Color,
+      secondary: d.secondary as Color,
+      onSecondary: d.onSecondary as Color,
+      secondaryContainer: d.secondaryContainer as Color,
+      onSecondaryContainer: d.onSecondaryContainer as Color,
+      tertiary: d.tertiary as Color,
+      onTertiary: d.onTertiary as Color,
+      tertiaryContainer: d.tertiaryContainer as Color,
+      onTertiaryContainer: d.onTertiaryContainer as Color,
+      error: d.error as Color,
+      onError: d.onError as Color,
+      errorContainer: d.errorContainer as Color,
+      onErrorContainer: d.onErrorContainer as Color,
+      surface: d.surface as Color,
+      onSurface: d.onSurface as Color,
+      surfaceContainerLowest: d.surfaceContainerLowest as Color,
+      surfaceContainerLow: d.surfaceContainerLow as Color,
+      surfaceContainer: d.surfaceContainer as Color,
+      surfaceContainerHigh: d.surfaceContainerHigh as Color,
+      surfaceContainerHighest: d.surfaceContainerHighest as Color,
+      onSurfaceVariant: d.onSurfaceVariant as Color,
+      outline: d.outline as Color,
+      outlineVariant: d.outlineVariant as Color,
+      shadow: d.shadow as Color,
+      scrim: d.scrim as Color,
+      inverseSurface: d.inverseSurface as Color,
+      onInverseSurface: d.onInverseSurface as Color,
+      inversePrimary: d.inversePrimary as Color,
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+ColorScheme buildScheme(bool light, ColorScheme? wallpaper) {
+  if (dynamicN.value && wallpaper != null) return wallpaper;
+  final base = ColorScheme.fromSeed(
+    seedColor: kAccent,
+    brightness: light ? Brightness.light : Brightness.dark,
+    dynamicSchemeVariant: DynamicSchemeVariant.vibrant,
+  );
+  if (light) return base;
+  // Dark: keep the Daylight navy surfaces and amber accent.
+  return base.copyWith(
+    primary: kAccent,
+    onPrimary: const Color(0xFF3B2108),
+    surface: const Color(0xFF0B1226),
+    surfaceContainerLowest: const Color(0xFF070C1B),
+    surfaceContainerLow: const Color(0xFF0E1630),
+    surfaceContainer: const Color(0xFF121B38),
+    surfaceContainerHigh: const Color(0xFF182345),
+    surfaceContainerHighest: const Color(0xFF1F2B52),
+  );
+}
+
+Color get cInk => gScheme.onSurface;
+Color get cDim => gScheme.onSurfaceVariant;
+Color get cAccent => gScheme.primary;
+Color get cOnAccent => gScheme.onPrimary;
+Color get cBg => gScheme.surface;
+Color get cGlass => expressiveN.value
+    ? gScheme.surfaceContainerHigh
+    : gScheme.surfaceContainer;
+Color get cLowest => gScheme.surfaceContainerLowest;
+Color get cLine => gScheme.outlineVariant;
+Color get cFaint => gScheme.surfaceContainerHighest;
+Color get cAccentSoft => gScheme.primaryContainer;
+Color get cOnAccentSoft => gScheme.onPrimaryContainer;
+Color get cAccentLine => gScheme.primary.withOpacity(0.55);
+Color get cSheet => gScheme.surfaceContainerLow;
+Color get cBar => gScheme.surfaceContainerHigh;
+Color get cGlassBorder => gScheme.outlineVariant;
+
+BoxDecoration get cBackground => BoxDecoration(color: gScheme.surface);
+
+// Rounder shapes in expressive style.
+double rad(double r) => expressiveN.value ? r * 1.3 : r;
+
+// Grouped list shape: big corners on the outside, small ones between items.
+BorderRadius groupShape(int i, int n) {
+  if (!expressiveN.value) return BorderRadius.circular(24);
+  const big = Radius.circular(32);
+  const small = Radius.circular(10);
+  if (n <= 1) return const BorderRadius.all(big);
+  if (i == 0) {
+    return const BorderRadius.only(
+      topLeft: big,
+      topRight: big,
+      bottomLeft: small,
+      bottomRight: small,
+    );
+  }
+  if (i == n - 1) {
+    return const BorderRadius.only(
+      topLeft: small,
+      topRight: small,
+      bottomLeft: big,
+      bottomRight: big,
+    );
+  }
+  return const BorderRadius.all(small);
+}
+
+// Keeps content a comfortable width on tablets and in landscape.
+Widget constrained(Widget child) {
+  return Align(
+    alignment: Alignment.topCenter,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 640),
+      child: child,
+    ),
+  );
+}
+
+// Transparent status bar and navigation bar, icons that match the theme.
+SystemUiOverlayStyle overlayFor(bool lightTheme) => SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: lightTheme ? Brightness.dark : Brightness.light,
+      statusBarBrightness: lightTheme ? Brightness.light : Brightness.dark,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarIconBrightness:
+          lightTheme ? Brightness.dark : Brightness.light,
+      systemNavigationBarContrastEnforced: false,
+      systemStatusBarContrastEnforced: false,
+    );
+
+Future<void> setDynamic(bool on) async {
+  dynamicN.value = on;
+  try {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('dynamic_color', on);
+  } catch (_) {}
+}
+
+Future<void> setThemeMode(int mode) async {
+  themeModeN.value = mode;
+  try {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt('theme_mode', mode);
+  } catch (_) {}
+}
+
+Future<void> setExpressive(bool on) async {
+  expressiveN.value = on;
+  try {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('expressive', on);
+  } catch (_) {}
+}
+
+Future<void> setDotMatrix(bool on) async {
+  dotMatrixN.value = on;
+  try {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('dot_matrix', on);
+  } catch (_) {}
+}
+
+// Lets screens rebuild when the theme or the dot-matrix setting changes.
+class StyleScope extends InheritedWidget {
+  final bool light;
+  final bool dot;
+  final bool expressive;
+  final bool wallpaper;
+  const StyleScope({
+    super.key,
+    required this.light,
+    required this.dot,
+    required this.expressive,
+    required this.wallpaper,
+    required super.child,
+  });
+
+  static void watch(BuildContext context) {
+    context.dependOnInheritedWidgetOfExactType<StyleScope>();
+  }
+
+  @override
+  bool updateShouldNotify(StyleScope old) =>
+      old.light != light ||
+      old.dot != dot ||
+      old.expressive != expressive ||
+      old.wallpaper != wallpaper;
+}
 
 // Wake-up challenges.
 const int kChallengeNone = 0;
@@ -43,6 +254,8 @@ const List<WakeSound> kSounds = [
       'assets/morning.mp3'),
   WakeSound('Ocean', 'Rolling waves, slow and deep', Icons.waves,
       'assets/ocean.mp3'),
+  WakeSound('Birds only', 'Clear birdsong, nothing else', Icons.flutter_dash,
+      'assets/birds_only.mp3'),
 ];
 
 const List<String> kDayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -199,6 +412,11 @@ const Map<String, List<String>> _glyphs = {
   'R': ['####.', '#...#', '#...#', '####.', '#.#..', '#..#.', '#...#'],
   'M': ['#...#', '##.##', '#.#.#', '#.#.#', '#...#', '#...#', '#...#'],
   'S': ['.####', '#....', '#....', '.###.', '....#', '....#', '####.'],
+  'E': ['#####', '#....', '#....', '####.', '#....', '#....', '#####'],
+  'T': ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
+  'G': ['.###.', '#...#', '#....', '#.###', '#...#', '#...#', '.###.'],
+  'I': ['.###.', '..#..', '..#..', '..#..', '..#..', '..#..', '.###.'],
+  'N': ['#...#', '##..#', '#.#.#', '#.#.#', '#..##', '#...#', '#...#'],
 };
 
 int _columnsFor(String text) {
@@ -213,7 +431,13 @@ int _columnsFor(String text) {
 class DotClock extends StatelessWidget {
   final String text;
   final bool showUnlit;
-  const DotClock({super.key, required this.text, this.showUnlit = false});
+  final Color? color; // null = follow the theme
+  const DotClock({
+    super.key,
+    required this.text,
+    this.showUnlit = false,
+    this.color,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -223,7 +447,7 @@ class DotClock extends StatelessWidget {
         return SizedBox(
           width: constraints.maxWidth,
           height: cell * 7,
-          child: CustomPaint(painter: _DotClockPainter(text, cell, showUnlit)),
+          child: CustomPaint(painter: _DotClockPainter(text, cell, showUnlit, color)),
         );
       },
     );
@@ -234,12 +458,15 @@ class _DotClockPainter extends CustomPainter {
   final String text;
   final double cell;
   final bool showUnlit;
-  _DotClockPainter(this.text, this.cell, this.showUnlit);
+  final Color? color;
+  final bool light = gLight;
+  final int tone = gScheme.primary.value ^ gScheme.surface.value;
+  _DotClockPainter(this.text, this.cell, this.showUnlit, this.color);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final lit = Paint()..color = kInk;
-    final off = Paint()..color = const Color(0x24FFFFFF);
+    final lit = Paint()..color = color ?? cInk;
+    final off = Paint()..color = cFaint;
     final r = cell * 0.34;
 
     void dot(int col, int row, bool on) {
@@ -275,30 +502,85 @@ class _DotClockPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _DotClockPainter old) =>
-      old.text != text || old.cell != cell || old.showUnlit != showUnlit;
+      old.text != text ||
+      old.cell != cell ||
+      old.showUnlit != showUnlit ||
+      old.color != color ||
+      old.light != light ||
+      old.tone != tone;
+}
+
+// Shows a clock either as dot-matrix or as plain text (see Settings).
+class ClockText extends StatelessWidget {
+  final String text;
+  final bool showUnlit;
+  final Color? color;
+  final double plainSize; // font size in plain mode
+  final bool fill; // plain mode: scale the text to the width available
+  const ClockText({
+    super.key,
+    required this.text,
+    this.showUnlit = false,
+    this.color,
+    this.plainSize = 48,
+    this.fill = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    StyleScope.watch(context);
+    if (dotMatrixN.value) {
+      return DotClock(text: text, showUnlit: showUnlit, color: color);
+    }
+    final style = TextStyle(
+      color: color ?? cInk,
+      fontWeight: FontWeight.w300,
+      fontFeatures: const [FontFeature.tabularFigures()],
+      height: 1.0,
+    );
+    if (!fill) {
+      return Text(text, style: style.copyWith(fontSize: plainSize));
+    }
+    return LayoutBuilder(
+      builder: (context, c) {
+        var units = 0.0;
+        for (final ch in text.split('')) {
+          units += ch == ':' ? 0.32 : 0.64;
+        }
+        final size = (c.maxWidth / units).clamp(20.0, 220.0).toDouble();
+        // FittedBox shrinks the text if it is ever wider than the space.
+        return SizedBox(
+          width: c.maxWidth,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              text,
+              maxLines: 1,
+              softWrap: false,
+              style: style.copyWith(fontSize: size),
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 // ---------- shared pieces ----------
 
-const BoxDecoration kBackground = BoxDecoration(
-  gradient: LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    colors: [Color(0xFF050B1A), Color(0xFF0A1530), Color(0xFF0E1D40)],
-  ),
-);
-
-BoxDecoration glass({bool active = false, double radius = 28}) {
+BoxDecoration glass({
+  bool active = false,
+  double radius = 28,
+  BorderRadius? corners,
+}) {
   return BoxDecoration(
-    color: kGlass,
-    borderRadius: BorderRadius.circular(radius),
-    border: Border.all(
-      color: active ? const Color(0x66E8A87C) : const Color(0x14FFFFFF),
-    ),
+    color: cGlass,
+    borderRadius: corners ?? BorderRadius.circular(rad(radius)),
+    border: active ? Border.all(color: cAccentLine, width: 1.5) : null,
   );
 }
 
-// A tap target that gently shrinks while pressed.
+// A tap target that springs in when pressed and bounces back on release.
 class Pressable extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
@@ -308,21 +590,40 @@ class Pressable extends StatefulWidget {
   State<Pressable> createState() => _PressableState();
 }
 
-class _PressableState extends State<Pressable> {
-  bool _down = false;
+class _PressableState extends State<Pressable>
+    with SingleTickerProviderStateMixin {
+  static const SpringDescription _spring =
+      SpringDescription(mass: 1, stiffness: 520, damping: 20);
+  late final AnimationController _c =
+      AnimationController.unbounded(vsync: this, value: 1.0);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _to(double target) {
+    final springy = expressiveN.value && !MediaQuery.disableAnimationsOf(context);
+    if (!springy) {
+      _c.value = target;
+      return;
+    }
+    _c.animateWith(SpringSimulation(_spring, _c.value, target, _c.velocity));
+  }
 
   @override
   Widget build(BuildContext context) {
+    final pressed = expressiveN.value ? 0.92 : 0.97;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _down = true),
-      onTapUp: (_) => setState(() => _down = false),
-      onTapCancel: () => setState(() => _down = false),
+      onTapDown: (_) => _to(pressed),
+      onTapUp: (_) => _to(1.0),
+      onTapCancel: () => _to(1.0),
       onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _down ? 0.97 : 1.0,
-        duration: const Duration(milliseconds: 110),
-        curve: Curves.easeOut,
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, child) => Transform.scale(scale: _c.value, child: child),
         child: widget.child,
       ),
     );
@@ -337,12 +638,13 @@ class Entrance extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
       duration: Duration(milliseconds: 380 + 70 * math.min(index, 6)),
-      curve: Curves.easeOutCubic,
+      curve: expressiveN.value ? Curves.easeOutBack : Curves.easeOutCubic,
       builder: (context, v, child) => Opacity(
-        opacity: v,
+        opacity: v.clamp(0.0, 1.0).toDouble(),
         child: Transform.translate(offset: Offset(0, 18 * (1 - v)), child: child),
       ),
       child: child,
@@ -350,22 +652,30 @@ class Entrance extends StatelessWidget {
   }
 }
 
-// Soft fade and slide between screens.
+// Fade, slide and a little spring-scale between screens.
 Route<T> softRoute<T>(Widget page, {bool slide = true}) {
   return PageRouteBuilder<T>(
-    transitionDuration: const Duration(milliseconds: 320),
-    reverseTransitionDuration: const Duration(milliseconds: 240),
+    transitionDuration: Duration(milliseconds: 340),
+    reverseTransitionDuration: Duration(milliseconds: 260),
     pageBuilder: (context, animation, secondary) => page,
     transitionsBuilder: (context, animation, secondary, child) {
-      final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
-      final faded = FadeTransition(opacity: curved, child: child);
+      if (MediaQuery.disableAnimationsOf(context)) return child;
+      final fade = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+      final pop = CurvedAnimation(
+        parent: animation,
+        curve: expressiveN.value ? Curves.easeOutBack : Curves.easeOutCubic,
+      );
+      final faded = FadeTransition(opacity: fade, child: child);
       if (!slide) return faded;
       return SlideTransition(
         position: Tween<Offset>(
-          begin: const Offset(0, 0.05),
+          begin: Offset(0, 0.06),
           end: Offset.zero,
-        ).animate(curved),
-        child: faded,
+        ).animate(fade),
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.94, end: 1.0).animate(pop),
+          child: faded,
+        ),
       );
     },
   );
@@ -376,8 +686,8 @@ Future<void> showBatteryGuide(BuildContext context) async {
     context: context,
     barrierDismissible: false,
     builder: (ctx) => AlertDialog(
-      title: const Text('Make sure your alarm rings'),
-      content: const SingleChildScrollView(
+      title: Text('Make sure your alarm rings'),
+      content: SingleChildScrollView(
         child: Text(
           'Some phones, especially Samsung, put apps to sleep to save '
           'battery. That can stop an alarm from ringing.\n\n'
@@ -390,11 +700,11 @@ Future<void> showBatteryGuide(BuildContext context) async {
       actions: [
         TextButton(
           onPressed: () => openAppSettings(),
-          child: const Text('Open settings'),
+          child: Text('Open settings'),
         ),
         FilledButton(
           onPressed: () => Navigator.of(ctx).pop(),
-          child: const Text('Done'),
+          child: Text('Done'),
         ),
       ],
     ),
@@ -404,11 +714,11 @@ Future<void> showBatteryGuide(BuildContext context) async {
 // Small letter-spaced heading used on the edit screen.
 Widget sectionTitle(String title) {
   return Padding(
-    padding: const EdgeInsets.only(top: 24, bottom: 10, left: 4),
+    padding: EdgeInsets.only(top: 24, bottom: 10, left: 4),
     child: Text(
       title.toUpperCase(),
-      style: const TextStyle(
-        color: kDim,
+      style: TextStyle(
+        color: cDim,
         fontSize: 12,
         letterSpacing: 2,
         fontWeight: FontWeight.w600,
@@ -420,13 +730,13 @@ Widget sectionTitle(String title) {
 // Heading used on the main screen ("Next wakeup", "All alarms").
 Widget heading(String title) {
   return Padding(
-    padding: const EdgeInsets.only(top: 28, bottom: 12, left: 4),
+    padding: EdgeInsets.only(top: 28, bottom: 12, left: 4),
     child: Text(
       title,
-      style: const TextStyle(
-        color: kInk,
-        fontSize: 18,
-        fontWeight: FontWeight.w600,
+      style: TextStyle(
+        color: cInk,
+        fontSize: expressiveN.value ? 20 : 18,
+        fontWeight: expressiveN.value ? FontWeight.w700 : FontWeight.w600,
       ),
     ),
   );
@@ -434,10 +744,22 @@ Widget heading(String title) {
 
 // ---------- app ----------
 
+// False until the welcome (permissions) screen has been finished once.
+bool gWelcomeDone = true;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   await Alarm.init();
-  runApp(const WakeUpApp());
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    themeModeN.value = (prefs.getInt('theme_mode') ?? 0).clamp(0, 2).toInt();
+    dotMatrixN.value = prefs.getBool('dot_matrix') ?? true;
+    expressiveN.value = prefs.getBool('expressive') ?? true;
+    dynamicN.value = prefs.getBool('dynamic_color') ?? false;
+    gWelcomeDone = prefs.getBool('welcome_done') ?? false;
+  } catch (_) {}
+  runApp(WakeUpApp());
 }
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -449,18 +771,37 @@ class WakeUpApp extends StatefulWidget {
   State<WakeUpApp> createState() => _WakeUpAppState();
 }
 
-class _WakeUpAppState extends State<WakeUpApp> {
+class _WakeUpAppState extends State<WakeUpApp> with WidgetsBindingObserver {
   StreamSubscription<dynamic>? _sub;
   bool _ringShown = false;
+
+  void _restyle() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    themeModeN.addListener(_restyle);
+    dotMatrixN.addListener(_restyle);
+    expressiveN.addListener(_restyle);
+    dynamicN.addListener(_restyle);
     _sub = Alarm.ringing.listen(_onRinging);
   }
 
   @override
+  void didChangePlatformBrightness() {
+    if (themeModeN.value == 2) _restyle();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    themeModeN.removeListener(_restyle);
+    dotMatrixN.removeListener(_restyle);
+    expressiveN.removeListener(_restyle);
+    dynamicN.removeListener(_restyle);
     _sub?.cancel();
     super.dispose();
   }
@@ -489,41 +830,133 @@ class _WakeUpAppState extends State<WakeUpApp> {
 
   @override
   Widget build(BuildContext context) {
-    final base = ThemeData(
-      brightness: Brightness.dark,
-      colorSchemeSeed: kAccent,
-      useMaterial3: true,
-      fontFamily: 'Inter',
-    );
-    return MaterialApp(
-      title: kAppName,
-      navigatorKey: navigatorKey,
-      debugShowCheckedModeBanner: false,
-      theme: base.copyWith(
-        scaffoldBackgroundColor: kNavy,
-        switchTheme: SwitchThemeData(
-          thumbColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected) ? kNavy : kDim,
+    final mode = themeModeN.value;
+    final systemDark =
+        WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+            Brightness.dark;
+    final isLight = mode == 1 || (mode == 2 && !systemDark);
+    final dot = dotMatrixN.value;
+    return DynamicColorBuilder(
+      builder: (dynamic lightDynamic, dynamic darkDynamic) {
+        gLight = isLight;
+        gScheme = buildScheme(
+          isLight,
+          wallpaperScheme(
+            isLight ? lightDynamic : darkDynamic,
+            isLight ? Brightness.light : Brightness.dark,
           ),
-          trackColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected)
-                ? kAccent
-                : const Color(0x26FFFFFF),
+        );
+        return MaterialApp(
+          title: kAppName,
+          navigatorKey: navigatorKey,
+          debugShowCheckedModeBanner: false,
+          builder: (context, child) => StyleScope(
+            light: gLight,
+            dot: dot,
+            expressive: expressiveN.value,
+            wallpaper: dynamicN.value,
+            child: AnnotatedRegion<SystemUiOverlayStyle>(
+              value: overlayFor(gLight),
+              child: child ?? SizedBox.shrink(),
+            ),
           ),
-          trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
-        ),
-        sliderTheme: const SliderThemeData(
-          activeTrackColor: kAccent,
-          inactiveTrackColor: Color(0x26FFFFFF),
-          thumbColor: kInk,
-          overlayColor: Color(0x29E8A87C),
-          valueIndicatorColor: kAccent,
-          valueIndicatorTextStyle: TextStyle(color: kNavy),
-        ),
-      ),
-      home: const AlarmListPage(),
+          theme: buildTheme(gScheme),
+          home: gWelcomeDone ? AlarmListPage() : WelcomePage(),
+        );
+      },
     );
   }
+}
+
+// One place for the look of every standard component.
+ThemeData buildTheme(ColorScheme s) {
+  final base = ThemeData(
+    useMaterial3: true,
+    colorScheme: s,
+    fontFamily: 'Inter',
+    scaffoldBackgroundColor: s.surface,
+  );
+  return base.copyWith(
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        shape: StadiumBorder(),
+        minimumSize: Size(64, 48),
+        padding: EdgeInsets.symmetric(horizontal: 24),
+        textStyle: TextStyle(fontWeight: FontWeight.w600),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        shape: StadiumBorder(),
+        minimumSize: Size(64, 44),
+        padding: EdgeInsets.symmetric(horizontal: 20),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        shape: StadiumBorder(),
+        minimumSize: Size(64, 48),
+      ),
+    ),
+    chipTheme: ChipThemeData(
+      shape: StadiumBorder(),
+      side: BorderSide.none,
+      backgroundColor: s.surfaceContainerHighest,
+      selectedColor: s.primaryContainer,
+      labelStyle: TextStyle(fontWeight: FontWeight.w600),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: s.surfaceContainerHigh,
+      contentPadding: EdgeInsets.symmetric(horizontal: 22, vertical: 18),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(32),
+        borderSide: BorderSide.none,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(32),
+        borderSide: BorderSide.none,
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(32),
+        borderSide: BorderSide(color: s.primary, width: 2),
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: s.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: s.surfaceContainerLow,
+      showDragHandle: true,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+      ),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+    ),
+    sliderTheme: SliderThemeData(
+      trackHeight: 24,
+      trackGap: 6,
+      thumbSize: WidgetStatePropertyAll<Size>(Size(4, 46)),
+      trackShape: GappedSliderTrackShape(),
+      thumbShape: HandleThumbShape(),
+      activeTrackColor: s.primary,
+      inactiveTrackColor: s.secondaryContainer,
+      thumbColor: s.primary,
+      overlayColor: Colors.transparent,
+    ),
+    switchTheme: SwitchThemeData(
+      thumbIcon: WidgetStateProperty.resolveWith<Icon?>(
+        (states) => Icon(
+          states.contains(WidgetState.selected) ? Icons.check : Icons.close,
+          size: 14,
+        ),
+      ),
+    ),
+  );
 }
 
 // ---------- main screen: next wakeup and the list of alarms ----------
@@ -543,13 +976,14 @@ class _AlarmListPageState extends State<AlarmListPage> {
   List<AlarmEntry> _alarms = [];
   bool _loaded = false;
   Timer? _tick;
+  int _tab = 0; // 0 = alarms, 1 = settings
 
   @override
   void initState() {
     super.initState();
     _load();
     // Keep "Rings in ..." fresh.
-    _tick = Timer.periodic(const Duration(seconds: 30), (_) {
+    _tick = Timer.periodic(Duration(seconds: 30), (_) {
       if (mounted) setState(() {});
     });
   }
@@ -746,6 +1180,16 @@ class _AlarmListPageState extends State<AlarmListPage> {
 
   Future<void> _requestPermissions() async {
     await Permission.notification.request();
+    // "Display over other apps": lets the alarm open on top of the lock screen
+    // and other apps on newer phones. Asked once; Settings can ask again.
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool('overlay_asked') != true &&
+          !await Permission.systemAlertWindow.isGranted) {
+        await prefs.setBool('overlay_asked', true);
+        await Permission.systemAlertWindow.request();
+      }
+    } catch (_) {}
     if (await Permission.scheduleExactAlarm.isDenied) {
       await Permission.scheduleExactAlarm.request();
     }
@@ -762,9 +1206,10 @@ class _AlarmListPageState extends State<AlarmListPage> {
   }
 
   Future<void> _openEditor(AlarmEntry? existing) async {
+    if (_tab != 0) setState(() => _tab = 0);
     if (existing == null && _alarms.length >= maxAlarms) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('You can have up to 10 alarms')),
+        SnackBar(content: Text('You can have up to 10 alarms')),
       );
       return;
     }
@@ -795,64 +1240,90 @@ class _AlarmListPageState extends State<AlarmListPage> {
     await _requestPermissions();
     final base = _alarms.isNotEmpty ? _alarms.first.copy() : AlarmEntry(slot: 0);
     base.challenge = challenge;
-    final when = DateTime.now().add(const Duration(minutes: 1));
+    final when = DateTime.now().add(Duration(minutes: 1));
     await Alarm.set(
       alarmSettings: _buildSettings(
         base,
         when,
         id: testAlarmId,
-        fade: const Duration(seconds: 20),
+        fade: Duration(seconds: 20),
       ),
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Test alarm will ring in 1 minute')),
+      SnackBar(content: Text('Test alarm will ring in 1 minute')),
     );
   }
 
   void _showTestSheet() {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF0A1530),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 16, 12, 12),
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: Text(
-                  'Test ring in 1 minute',
-                  style: TextStyle(
-                    color: kInk,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                  ),
+              Text(
+                'Test ring in 1 minute',
+                style: TextStyle(
+                  color: cInk,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-              for (final c in const [
-                kChallengeNone,
-                kChallengeMath,
-                kChallengeShake,
-              ])
-                ListTile(
-                  leading: Icon(
-                    c == kChallengeNone ? Icons.swipe : challengeIcon(c),
-                    color: kInk,
+              SizedBox(height: 4),
+              Text(
+                'Choose how the test alarm is stopped.',
+                style: TextStyle(color: cDim, fontSize: 14),
+              ),
+              SizedBox(height: 16),
+              for (final c in [kChallengeNone, kChallengeMath, kChallengeShake])
+                Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Pressable(
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _testRing(c);
+                    },
+                    child: Container(
+                      padding: EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: cGlass,
+                        borderRadius: BorderRadius.circular(28),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: cAccentSoft,
+                            ),
+                            child: Icon(
+                              c == kChallengeNone ? Icons.swipe : challengeIcon(c),
+                              color: cOnAccentSoft,
+                            ),
+                          ),
+                          SizedBox(width: 14),
+                          Expanded(
+                            child: Text(
+                              c == kChallengeNone
+                                  ? 'Plain: slide to stop'
+                                  : '${challengeLabel(c)} challenge',
+                              style: TextStyle(
+                                color: cInk,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                  title: Text(
-                    c == kChallengeNone
-                        ? 'Plain: slide to stop'
-                        : '${challengeLabel(c)} challenge',
-                  ),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    _testRing(c);
-                  },
                 ),
             ],
           ),
@@ -868,45 +1339,40 @@ class _AlarmListPageState extends State<AlarmListPage> {
       onTap: () => _openEditor(a),
       child: Container(
         height: 92,
-        padding: const EdgeInsets.all(14),
+        padding: EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: kGlass,
-          borderRadius: BorderRadius.circular(22),
+          color: cLowest,
+          borderRadius: BorderRadius.circular(rad(22)),
         ),
         child: Stack(
           children: [
             Positioned(
               right: 0,
               bottom: 0,
-              child: Icon(icon, size: 34, color: const Color(0x33FFFFFF)),
+              child: Icon(icon, size: 34, color: cFaint),
             ),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   label,
-                  style: const TextStyle(
-                    color: kDim,
+                  style: TextStyle(
+                    color: cDim,
                     fontSize: 11,
                     letterSpacing: 1.5,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        value,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: kInk,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const Icon(Icons.chevron_right, size: 20, color: kDim),
-                  ],
+                SizedBox(height: 4),
+                Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: cInk,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ],
             ),
@@ -920,21 +1386,38 @@ class _AlarmListPageState extends State<AlarmListPage> {
     if (next == null) {
       return Container(
         width: double.infinity,
-        padding: const EdgeInsets.all(22),
-        decoration: glass(),
-        child: const Text(
-          'No upcoming alarm',
-          style: TextStyle(color: kDim, fontSize: 15),
+        padding: EdgeInsets.all(24),
+        decoration: glass(radius: 32),
+        child: Row(
+          children: [
+            Icon(Icons.alarm_off_outlined, color: cDim),
+            SizedBox(width: 12),
+            Text(
+              'No upcoming alarm',
+              style: TextStyle(color: cDim, fontSize: 16),
+            ),
+          ],
         ),
       );
     }
     final a = next.alarm;
+    final big = Radius.circular(rad(34));
     return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: glass(active: true),
+      padding: EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: cAccentSoft,
+        // One softer corner makes the hero card feel less boxy.
+        borderRadius: BorderRadius.only(
+          topLeft: big,
+          topRight: big,
+          bottomLeft: big,
+          bottomRight: Radius.circular(rad(14)),
+        ),
+      ),
       child: Column(
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: Column(
@@ -942,26 +1425,36 @@ class _AlarmListPageState extends State<AlarmListPage> {
                   children: [
                     Text(
                       dayWord(next.when),
-                      style: const TextStyle(
-                        color: kAccent,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
+                      style: TextStyle(
+                        color: cOnAccentSoft,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    SizedBox(height: 4),
                     Text(
                       ringsIn(next.when),
-                      style: const TextStyle(color: kDim, fontSize: 14),
+                      style: TextStyle(
+                        color: cOnAccentSoft.withOpacity(0.8),
+                        fontSize: 15,
+                      ),
                     ),
                     if (a.challenge != kChallengeNone) ...[
-                      const SizedBox(height: 6),
+                      SizedBox(height: 8),
                       Row(
                         children: [
-                          Icon(challengeIcon(a.challenge), size: 15, color: kDim),
-                          const SizedBox(width: 5),
+                          Icon(
+                            challengeIcon(a.challenge),
+                            size: 16,
+                            color: cOnAccentSoft.withOpacity(0.8),
+                          ),
+                          SizedBox(width: 5),
                           Text(
                             '${challengeLabel(a.challenge)} challenge',
-                            style: const TextStyle(color: kDim, fontSize: 13),
+                            style: TextStyle(
+                              color: cOnAccentSoft.withOpacity(0.8),
+                              fontSize: 13,
+                            ),
                           ),
                         ],
                       ),
@@ -971,21 +1464,22 @@ class _AlarmListPageState extends State<AlarmListPage> {
               ),
               Text(
                 '${two(a.hour)}:${two(a.minute)}',
-                style: const TextStyle(
-                  color: kInk,
-                  fontSize: 52,
-                  fontWeight: FontWeight.w600,
+                style: TextStyle(
+                  color: cOnAccentSoft,
+                  fontSize: 56,
+                  height: 1.0,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          SizedBox(height: 18),
           Row(
             children: [
               Expanded(
                 child: _infoTile('SOUND', soundOf(a).label, soundOf(a).icon, a),
               ),
-              const SizedBox(width: 12),
+              SizedBox(width: 10),
               Expanded(
                 child: _infoTile(
                   'FADE-IN',
@@ -1002,32 +1496,39 @@ class _AlarmListPageState extends State<AlarmListPage> {
   }
 
   Widget _chip(IconData icon, String text) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 16, top: 2),
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: cFaint,
+        borderRadius: BorderRadius.circular(14),
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 16, color: kDim),
-          const SizedBox(width: 6),
-          Text(text, style: const TextStyle(color: kDim, fontSize: 13)),
+          Icon(icon, size: 15, color: cDim),
+          SizedBox(width: 5),
+          Text(text, style: TextStyle(color: cDim, fontSize: 12.5)),
         ],
       ),
     );
   }
 
-  Widget _alarmCard(AlarmEntry a) {
+  Widget _alarmCard(AlarmEntry a, int index, int count) {
     final active = _isActive(a);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: EdgeInsets.only(bottom: expressiveN.value ? 3 : 10),
       child: Pressable(
         onTap: () => _openEditor(a),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 250),
-          padding: const EdgeInsets.fromLTRB(22, 18, 12, 18),
-          decoration: glass(active: active),
+          duration: Duration(milliseconds: 250),
+          padding: EdgeInsets.fromLTRB(22, 18, 14, 18),
+          decoration: BoxDecoration(
+            color: active ? cGlass : gScheme.surfaceContainerLow,
+            borderRadius: groupShape(index, count),
+          ),
           child: AnimatedOpacity(
-            duration: const Duration(milliseconds: 250),
-            opacity: active ? 1 : 0.55,
+            duration: Duration(milliseconds: 250),
+            opacity: active ? 1 : 0.6,
             child: Row(
               children: [
                 Expanded(
@@ -1036,21 +1537,31 @@ class _AlarmListPageState extends State<AlarmListPage> {
                     children: [
                       Text(
                         '${two(a.hour)}:${two(a.minute)}',
-                        style: const TextStyle(
-                          color: kInk,
-                          fontSize: 44,
-                          fontWeight: FontWeight.w600,
+                        style: TextStyle(
+                          color: cInk,
+                          fontSize: 48,
+                          height: 1.05,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                       if (a.label.isNotEmpty)
-                        Text(
-                          a.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: kDim, fontSize: 15),
+                        Padding(
+                          padding: EdgeInsets.only(top: 2),
+                          child: Text(
+                            a.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: cInk,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
                         ),
-                      const SizedBox(height: 6),
+                      SizedBox(height: 10),
                       Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
                         children: [
                           _chip(Icons.event_repeat, repeatSummary(a.days)),
                           _chip(soundOf(a).icon, soundOf(a).label),
@@ -1077,33 +1588,181 @@ class _AlarmListPageState extends State<AlarmListPage> {
   Widget _emptyState() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 24),
-      decoration: glass(),
-      child: const Column(
+      padding: EdgeInsets.symmetric(vertical: 36, horizontal: 24),
+      decoration: glass(radius: 32),
+      child: Column(
         children: [
-          Icon(Icons.wb_twilight, size: 44, color: kAccent),
-          SizedBox(height: 14),
+          Container(
+            width: 96,
+            height: 96,
+            decoration: ShapeDecoration(
+              color: cAccentSoft,
+              shape: StarBorder(
+                points: 9,
+                innerRadiusRatio: 0.86,
+                pointRounding: 0.5,
+                valleyRounding: 0.4,
+              ),
+            ),
+            child: Icon(Icons.wb_twilight, size: 44, color: cOnAccentSoft),
+          ),
+          SizedBox(height: 18),
           Text(
             'No alarms yet',
             style: TextStyle(
-              color: kInk,
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
+              color: cInk,
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
             ),
           ),
           SizedBox(height: 6),
           Text(
-            'Tap + to set your first gentle wake-up',
+            'Set your first gentle wake-up.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: kDim, fontSize: 14),
+            style: TextStyle(color: cDim, fontSize: 15),
+          ),
+          SizedBox(height: 18),
+          FilledButton.icon(
+            onPressed: () => _openEditor(null),
+            icon: Icon(Icons.add),
+            label: Text('Add alarm'),
           ),
         ],
       ),
     );
   }
 
+  // ---------- floating toolbar: Alarms, +, Settings ----------
+
+  Widget _navItem(IconData icon, String label, int tab) {
+    final on = _tab == tab;
+    return Semantics(
+      button: true,
+      selected: on,
+      label: label,
+      child: Pressable(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          setState(() => _tab = tab);
+        },
+        child: AnimatedContainer(
+          duration: Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: on ? cAccentSoft : Colors.transparent,
+            borderRadius: BorderRadius.circular(26),
+          ),
+          child: AnimatedSize(
+            duration: Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 22, color: on ? cOnAccentSoft : cDim),
+                if (on) ...[
+                  SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: cOnAccentSoft,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _bottomBar() {
+    return Container(
+      padding: EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: cBar,
+        borderRadius: BorderRadius.circular(40),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x33000000),
+            blurRadius: 24,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _navItem(Icons.alarm, 'Alarms', 0),
+          SizedBox(width: 8),
+          Semantics(
+            button: true,
+            label: 'Add alarm',
+            child: Pressable(
+              onTap: () {
+                HapticFeedback.lightImpact();
+                _openEditor(null);
+              },
+              child: Container(
+                width: 58,
+                height: 58,
+                decoration: BoxDecoration(
+                  color: cAccent,
+                  // A squircle, so the + stands apart from the round tabs.
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Icon(Icons.add, size: 30, color: cOnAccent),
+              ),
+            ),
+          ),
+          SizedBox(width: 8),
+          _navItem(Icons.settings_outlined, 'Settings', 1),
+        ],
+      ),
+    );
+  }
+
+  Widget _alarmsView(List<AlarmEntry> sorted, _NextRing? next, String nextKey) {
+    return ListView(
+      key: ValueKey<String>('alarms-tab'),
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 130),
+      children: [
+        SizedBox(height: 40),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: pageTitle('ALARMS', 'Alarms', 190),
+        ),
+        heading('Next wakeup'),
+        AnimatedSwitcher(
+          duration: Duration(milliseconds: 350),
+          child: KeyedSubtree(
+            key: ValueKey<String>(nextKey),
+            child: _nextCard(next),
+          ),
+        ),
+        heading('All alarms'),
+        if (!_loaded)
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: 40),
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        if (_loaded && sorted.isEmpty) _emptyState(),
+        for (var i = 0; i < sorted.length; i++)
+          Entrance(
+            key: ValueKey<String>('alarm-${sorted[i].slot}'),
+            index: i,
+            child: _alarmCard(sorted[i], i, sorted.length),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    StyleScope.watch(context);
     final sorted = [..._alarms]
       ..sort((a, b) => (a.hour * 60 + a.minute).compareTo(b.hour * 60 + b.minute));
     final next = _nextAlarm();
@@ -1112,67 +1771,800 @@ class _AlarmListPageState extends State<AlarmListPage> {
         : '${next.alarm.slot}-${next.when.millisecondsSinceEpoch}';
     return Scaffold(
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-      floatingActionButton: SizedBox(
-        width: 72,
-        height: 72,
-        child: FloatingActionButton(
-          onPressed: () {
-            HapticFeedback.lightImpact();
-            _openEditor(null);
-          },
-          elevation: 0,
-          focusElevation: 0,
-          hoverElevation: 0,
-          highlightElevation: 0,
-          backgroundColor: const Color(0x26FFFFFF),
-          shape: const CircleBorder(side: BorderSide(color: kGlassBorder)),
-          child: const Icon(Icons.add, size: 36, color: kInk),
+      floatingActionButton: _bottomBar(),
+      body: Container(
+        decoration: cBackground,
+        child: SafeArea(
+          child: constrained(
+            AnimatedSwitcher(
+              duration: Duration(milliseconds: 250),
+              child: _tab == 0
+                  ? _alarmsView(sorted, next, nextKey)
+                  : SettingsView(
+                      key: ValueKey<String>('settings-tab'),
+                      onTest: _showTestSheet,
+                    ),
+            ),
+          ),
         ),
       ),
-      body: Container(
-        decoration: kBackground,
-        child: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 130),
+    );
+  }
+}
+
+// ---------- settings ----------
+
+// Big page title: dot-matrix or plain text, depending on the setting.
+Widget pageTitle(String dotText, String plainText, double dotWidth) {
+  if (dotMatrixN.value) {
+    return SizedBox(width: dotWidth, child: ClockText(text: dotText));
+  }
+  return Text(
+    plainText,
+    style: TextStyle(
+      color: cInk,
+      fontSize: 40,
+      height: 1.1,
+      fontWeight: FontWeight.w700,
+    ),
+  );
+}
+
+class SettingsView extends StatelessWidget {
+  final VoidCallback onTest;
+  const SettingsView({super.key, required this.onTest});
+
+  // A tappable card that opens to show a group of settings.
+  Widget _section(
+      IconData icon, String title, String subtitle, List<Widget> items) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: 12),
+      child: CollapsibleCard(
+        icon: icon,
+        title: title,
+        subtitle: subtitle,
+        child: _group(items),
+      ),
+    );
+  }
+
+  // A column of tonal cards: big corners outside, small ones in between.
+  Widget _group(List<Widget> items) {
+    return Column(
+      children: [
+        for (var i = 0; i < items.length; i++)
+          Padding(
+            padding: EdgeInsets.only(bottom: i == items.length - 1 ? 0 : 3),
+            child: Container(
+              width: double.infinity,
+              padding: EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: cGlass,
+                borderRadius: groupShape(i, items.length),
+              ),
+              child: items[i],
+            ),
+          ),
+      ],
+    );
+  }
+
+  // Icon, title and a short explanation, with an optional widget on the right.
+  Widget _row(IconData icon, String title, String subtitle, [Widget? trailing]) {
+    return Row(
+      children: [
+        Icon(icon, color: cDim),
+        SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SizedBox(height: 40),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  const SizedBox(width: 190, child: DotClock(text: 'ALARMS')),
-                  const Spacer(),
-                  IconButton(
-                    icon: const Icon(Icons.battery_alert, color: kInk),
-                    tooltip: 'Battery help',
-                    onPressed: () => showBatteryGuide(context),
-                  ),
-                ],
-              ),
-              heading('Next wakeup'),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 350),
-                child: KeyedSubtree(
-                  key: ValueKey<String>(nextKey),
-                  child: _nextCard(next),
+              Text(
+                title,
+                style: TextStyle(
+                  color: cInk,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-              heading('All alarms'),
-              if (_loaded && sorted.isEmpty) _emptyState(),
-              for (var i = 0; i < sorted.length; i++)
-                Entrance(
-                  key: ValueKey<String>('alarm-${sorted[i].slot}'),
-                  index: i,
-                  child: _alarmCard(sorted[i]),
+              SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: TextStyle(color: cDim, fontSize: 13, height: 1.35),
+              ),
+            ],
+          ),
+        ),
+        if (trailing != null) ...[SizedBox(width: 8), trailing],
+      ],
+    );
+  }
+
+  Widget _switchRow(
+    IconData icon,
+    String title,
+    String subtitle,
+    bool value,
+    ValueChanged<bool> onChanged,
+  ) {
+    return _row(
+      icon,
+      title,
+      subtitle,
+      Switch(
+        value: value,
+        onChanged: (v) {
+          HapticFeedback.selectionClick();
+          onChanged(v);
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    StyleScope.watch(context);
+    return ListView(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 130),
+      children: [
+        SizedBox(height: 40),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: pageTitle('SETTINGS', 'Settings', 250),
+        ),
+        SizedBox(height: 20),
+
+        // 2. Colours.
+        _section(Icons.palette_outlined, 'Appearance',
+            'Theme and colours', [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Theme',
+                style: TextStyle(
+                  color: cInk,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
                 ),
-              const SizedBox(height: 8),
-              Center(
-                child: TextButton(
-                  onPressed: _showTestSheet,
-                  child: const Text('Test ring in 1 minute'),
+              ),
+              SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<int>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment<int>(
+                      value: 0,
+                      icon: Icon(Icons.dark_mode_outlined),
+                      label: Text('Dark'),
+                    ),
+                    ButtonSegment<int>(
+                      value: 1,
+                      icon: Icon(Icons.light_mode_outlined),
+                      label: Text('Light'),
+                    ),
+                    ButtonSegment<int>(
+                      value: 2,
+                      icon: Icon(Icons.brightness_auto_outlined),
+                      label: Text('Auto'),
+                    ),
+                  ],
+                  selected: {themeModeN.value},
+                  onSelectionChanged: (v) {
+                    HapticFeedback.selectionClick();
+                    setThemeMode(v.first);
+                  },
                 ),
               ),
             ],
           ),
+          _switchRow(
+            Icons.palette_outlined,
+            'Wallpaper colours',
+            'Match your phone (Android 12+). Off keeps Daylight colours.',
+            dynamicN.value,
+            setDynamic,
+          ),
+        ]),
+
+        // 3. Look and feel.
+        _section(Icons.auto_awesome_outlined, 'Style',
+            'Clock digits, shapes and motion', [
+          _switchRow(
+            Icons.grid_on,
+            'Dot-matrix numbers',
+            'Dotted clock digits. Off shows plain text.',
+            dotMatrixN.value,
+            setDotMatrix,
+          ),
+          _switchRow(
+            Icons.auto_awesome_outlined,
+            'Expressive shapes and motion',
+            'Rounder shapes, springy taps, grouped lists.',
+            expressiveN.value,
+            setExpressive,
+          ),
+        ]),
+
+        // 1. The things that decide whether the alarm actually rings.
+        _section(Icons.alarm_on_outlined, 'Alarm reliability',
+            'Permissions, battery and a test ring', [
+          PermissionTile(
+            icon: Icons.notifications_outlined,
+            title: 'Notifications',
+            needText: 'Needed to show the alarm and its Stop button.',
+            permission: Permission.notification,
+          ),
+          PermissionTile(
+            icon: Icons.alarm_on_outlined,
+            title: 'Exact alarms',
+            needText: 'Needed so the alarm rings at the exact minute.',
+            permission: Permission.scheduleExactAlarm,
+          ),
+          PermissionTile(
+            icon: Icons.layers_outlined,
+            title: 'Show on top of other apps',
+            needText: 'Lets the alarm open over your lock screen and other apps.',
+            permission: Permission.systemAlertWindow,
+          ),
+          _row(
+            Icons.battery_charging_full,
+            'Battery: Unrestricted',
+            'Samsung and some other phones put apps to sleep. Open the app '
+                'settings, tap Battery and choose Unrestricted. On Android 14 '
+                'or newer, also allow full-screen notifications there.',
+            FilledButton.tonal(
+              onPressed: () => openAppSettings(),
+              child: Text('Open'),
+            ),
+          ),
+          Pressable(
+            onTap: () => Navigator.of(context).push(
+              softRoute(WelcomePage(fromSettings: true)),
+            ),
+            child: _row(
+              Icons.checklist_rounded,
+              'Permission setup',
+              'Go through every permission the alarm needs, with the reason for each.',
+              Icon(Icons.chevron_right, color: cDim),
+            ),
+          ),
+          Pressable(
+            onTap: onTest,
+            child: _row(
+              Icons.play_circle_outline,
+              'Test ring in 1 minute',
+              'Check that everything works: plain, math or shake alarm.',
+              Icon(Icons.chevron_right, color: cDim),
+            ),
+          ),
+        ]),
+
+        // 4. About.
+        _section(Icons.info_outline, 'About',
+            'Privacy', [
+          _row(
+            Icons.lock_outline,
+            'Private and offline',
+            '$kAppName works without internet. Your alarms and settings stay '
+                'on this phone. No accounts, no ads, no tracking.',
+          ),
+        ]),
+      ],
+    );
+  }
+}
+
+// A settings category: tap the header to open or close it.
+class CollapsibleCard extends StatefulWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Widget child;
+  const CollapsibleCard({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.child,
+  });
+
+  @override
+  State<CollapsibleCard> createState() => _CollapsibleCardState();
+}
+
+class _CollapsibleCardState extends State<CollapsibleCard> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    StyleScope.watch(context);
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: cGlass,
+        borderRadius: BorderRadius.circular(rad(28)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Pressable(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(() => _open = !_open);
+            },
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: cAccentSoft,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(widget.icon, color: cOnAccentSoft),
+                  ),
+                  SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.title,
+                          style: TextStyle(
+                            color: cInk,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          widget.subtitle,
+                          style: TextStyle(color: cDim, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                  AnimatedRotation(
+                    turns: _open ? 0.5 : 0,
+                    duration: Duration(milliseconds: 250),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(Icons.expand_more, color: cDim),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: _open
+                ? Padding(
+                    padding: EdgeInsets.fromLTRB(8, 0, 8, 8),
+                    child: widget.child,
+                  )
+                : SizedBox(width: double.infinity),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// One permission with its current state and an Allow button.
+class PermissionTile extends StatefulWidget {
+  final IconData icon;
+  final String title;
+  final String needText;
+  final Permission permission;
+  const PermissionTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.needText,
+    required this.permission,
+  });
+
+  @override
+  State<PermissionTile> createState() => _PermissionTileState();
+}
+
+class _PermissionTileState extends State<PermissionTile>
+    with WidgetsBindingObserver {
+  bool? _granted;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _check();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _check();
+  }
+
+  Future<void> _check() async {
+    try {
+      final g = await widget.permission.isGranted;
+      if (mounted) setState(() => _granted = g);
+    } catch (_) {}
+  }
+
+  Future<void> _ask() async {
+    try {
+      final st = await widget.permission.request();
+      if (st.isPermanentlyDenied) await openAppSettings();
+    } catch (_) {}
+    _check();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    StyleScope.watch(context);
+    final ok = _granted == true;
+    return Row(
+      children: [
+        Icon(widget.icon, color: cDim),
+        SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                widget.title,
+                style: TextStyle(
+                  color: cInk,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              SizedBox(height: 2),
+              Text(
+                ok ? 'Allowed' : widget.needText,
+                style: TextStyle(color: cDim, fontSize: 13, height: 1.35),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(width: 8),
+        if (ok)
+          Icon(Icons.check_circle, color: cAccent)
+        else
+          FilledButton.tonal(onPressed: _ask, child: Text('Allow')),
+      ],
+    );
+  }
+}
+
+
+// ---------- welcome: permission setup ----------
+
+Future<void> openFullScreenSettings() async {
+  try {
+    await AndroidIntent(
+      action: 'android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT',
+      data: 'package:com.daylight.app',
+    ).launch();
+  } catch (_) {
+    await openAppSettings(); // older phones: the normal app page
+  }
+}
+
+class _WelcomeStep {
+  final String key;
+  final IconData icon;
+  final String title;
+  final String why;
+  final String hint;
+  final Permission? permission; // null = we cannot read its state
+  final Future<void> Function() open;
+  const _WelcomeStep({
+    required this.key,
+    required this.icon,
+    required this.title,
+    required this.why,
+    required this.hint,
+    required this.permission,
+    required this.open,
+  });
+}
+
+class WelcomePage extends StatefulWidget {
+  final bool fromSettings;
+  const WelcomePage({super.key, this.fromSettings = false});
+
+  @override
+  State<WelcomePage> createState() => _WelcomePageState();
+}
+
+class _WelcomePageState extends State<WelcomePage>
+    with WidgetsBindingObserver {
+  final Map<String, bool> _done = {};
+
+  late final List<_WelcomeStep> _steps = [
+    _WelcomeStep(
+      key: 'notif',
+      icon: Icons.notifications_outlined,
+      title: 'Notifications',
+      why: 'The alarm shows as a notification with a Stop button. '
+          'Without it, Android can silence the alarm.',
+      hint: '',
+      permission: Permission.notification,
+      open: () async {
+        final st = await Permission.notification.request();
+        if (st.isPermanentlyDenied) await openAppSettings();
+      },
+    ),
+    _WelcomeStep(
+      key: 'exact',
+      icon: Icons.alarm_on_outlined,
+      title: 'Exact alarms',
+      why: 'So the alarm rings at the exact minute you set, '
+          'not a few minutes late.',
+      hint: 'Turn on "Allow setting alarms and reminders" for Daylight.',
+      permission: Permission.scheduleExactAlarm,
+      open: () async {
+        final st = await Permission.scheduleExactAlarm.request();
+        if (st.isPermanentlyDenied) await openAppSettings();
+      },
+    ),
+    _WelcomeStep(
+      key: 'overlay',
+      icon: Icons.layers_outlined,
+      title: 'Show on top of other apps',
+      why: 'Lets the alarm screen open by itself over your lock screen '
+          'and over other apps.',
+      hint: 'Find Daylight in the list and switch it on.',
+      permission: Permission.systemAlertWindow,
+      open: () async {
+        await Permission.systemAlertWindow.request();
+      },
+    ),
+    _WelcomeStep(
+      key: 'fsi',
+      icon: Icons.fullscreen,
+      title: 'Full-screen notifications',
+      why: 'This is what lights up the screen when the alarm rings at '
+          'night. Without it the phone rings but the screen stays off.',
+      hint: 'Switch Daylight on. If the page does not open, look under '
+          'Settings, Apps, Special access, Full screen notifications.',
+      permission: null,
+      open: openFullScreenSettings,
+    ),
+    _WelcomeStep(
+      key: 'battery',
+      icon: Icons.battery_charging_full,
+      title: 'Battery: Unrestricted',
+      why: 'Phones put unused apps to sleep to save battery, which can '
+          'stop an alarm from ringing at all.',
+      hint: 'Tap Battery, then choose Unrestricted.',
+      permission: null,
+      open: () async {
+        await openAppSettings();
+      },
+    ),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  // Permissions we can read are checked live; the others remember the
+  // "Done" tap.
+  Future<void> _refresh() async {
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+    } catch (_) {}
+    for (final st in _steps) {
+      var ok = false;
+      try {
+        if (st.permission != null) {
+          ok = await st.permission!.isGranted;
+        } else {
+          ok = prefs?.getBool('welcome_${st.key}') ?? false;
+        }
+      } catch (_) {}
+      _done[st.key] = ok;
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _markDone(_WelcomeStep st, bool value) async {
+    HapticFeedback.selectionClick();
+    setState(() => _done[st.key] = value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('welcome_${st.key}', value);
+    } catch (_) {}
+  }
+
+  Future<void> _finish() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('welcome_done', true);
+    } catch (_) {}
+    gWelcomeDone = true;
+    if (!mounted) return;
+    if (widget.fromSettings) {
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).pushReplacement(softRoute(AlarmListPage()));
+    }
+  }
+
+  Widget _card(_WelcomeStep st) {
+    final ok = _done[st.key] == true;
+    final manual = st.permission == null;
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: cGlass,
+        borderRadius: BorderRadius.circular(rad(24)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: cAccentSoft,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(st.icon, color: cOnAccentSoft),
+              ),
+              SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  st.title,
+                  style: TextStyle(
+                    color: cInk,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (ok) Icon(Icons.check_circle, color: cAccent),
+            ],
+          ),
+          SizedBox(height: 10),
+          Text(
+            st.why,
+            style: TextStyle(color: cInk, fontSize: 14, height: 1.4),
+          ),
+          if (!ok && st.hint.isNotEmpty) ...[
+            SizedBox(height: 6),
+            Text(
+              st.hint,
+              style: TextStyle(color: cDim, fontSize: 13, height: 1.4),
+            ),
+          ],
+          if (!ok) ...[
+            SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                FilledButton.tonal(
+                  onPressed: () async {
+                    await st.open();
+                    _refresh();
+                  },
+                  child: Text(manual ? 'Open settings' : 'Allow'),
+                ),
+                if (manual)
+                  TextButton(
+                    onPressed: () => _markDone(st, true),
+                    child: Text("I've done this"),
+                  ),
+              ],
+            ),
+          ] else if (manual)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => _markDone(st, false),
+                child: Text('Undo'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    StyleScope.watch(context);
+    final all = _steps.every((st) => _done[st.key] == true);
+    return Scaffold(
+      body: Container(
+        decoration: cBackground,
+        child: SafeArea(
+          child: constrained(Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  padding: EdgeInsets.fromLTRB(20, 24, 20, 12),
+                  children: [
+                    if (widget.fromSettings)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: Icon(Icons.arrow_back),
+                          label: Text('Back'),
+                        ),
+                      ),
+                    SizedBox(height: widget.fromSettings ? 8 : 24),
+                    Text(
+                      widget.fromSettings ? 'Permission setup' : 'Welcome to $kAppName',
+                      style: TextStyle(
+                        color: cInk,
+                        fontSize: 32,
+                        height: 1.15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    SizedBox(height: 10),
+                    Text(
+                      'A gentle alarm only works if your phone lets it ring '
+                      'and wake the screen. Go through these steps once. '
+                      'Nothing leaves your phone.',
+                      style: TextStyle(color: cDim, fontSize: 15, height: 1.45),
+                    ),
+                    SizedBox(height: 20),
+                    for (final st in _steps) ...[
+                      _card(st),
+                      SizedBox(height: 10),
+                    ],
+                  ],
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(20, 8, 20, 16),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: Size.fromHeight(56),
+                    ),
+                    onPressed: _finish,
+                    child: Text(all ? 'All set, continue' : 'Skip for now'),
+                  ),
+                ),
+              ),
+            ],
+          )),
         ),
       ),
     );
@@ -1253,7 +2645,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
       await _player.play(AssetSource(kSounds[i].asset.replaceFirst('assets/', '')));
       if (!mounted) return;
       setState(() => _previewing = i);
-      _previewTimer = Timer(const Duration(seconds: 12), _stopPreview);
+      _previewTimer = Timer(Duration(seconds: 12), _stopPreview);
     } catch (_) {
       if (mounted) setState(() => _previewing = null);
     }
@@ -1262,7 +2654,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
   Widget _card(Widget child) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(16),
       decoration: glass(radius: 24),
       child: child,
     );
@@ -1282,7 +2674,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
             child: Container(
               height: 52,
               decoration: BoxDecoration(
-                color: const Color(0x1FFFFFFF),
+                color: cFaint,
                 borderRadius: BorderRadius.circular(14),
               ),
             ),
@@ -1293,7 +2685,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
             diameterRatio: 1.6,
             perspective: 0.004,
             overAndUnderCenterOpacity: 0.35,
-            physics: const FixedExtentScrollPhysics(),
+            physics: FixedExtentScrollPhysics(),
             onSelectedItemChanged: (i) {
               HapticFeedback.selectionClick();
               onChanged(i % count);
@@ -1304,8 +2696,8 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                   Center(
                     child: Text(
                       two(i),
-                      style: const TextStyle(
-                        color: kInk,
+                      style: TextStyle(
+                        color: cInk,
                         fontSize: 28,
                         fontWeight: FontWeight.w300,
                       ),
@@ -1322,25 +2714,34 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
   Widget _dotBlock(String text, String label) {
     return Column(
       children: [
-        DotClock(text: text, showUnlit: true),
-        const SizedBox(height: 10),
+        ClockText(text: text, showUnlit: true, plainSize: 64),
+        SizedBox(height: 10),
         Text(
           label,
-          style: const TextStyle(color: kDim, fontSize: 12, letterSpacing: 3),
+          style: TextStyle(color: cDim, fontSize: 12, letterSpacing: 3),
         ),
       ],
     );
   }
 
   Widget _colon() {
+    if (!dotMatrixN.value) {
+      return Padding(
+        padding: EdgeInsets.only(top: 4),
+        child: Text(
+          ':',
+          style: TextStyle(color: cDim, fontSize: 56, fontWeight: FontWeight.w300),
+        ),
+      );
+    }
     Widget dot() => Container(
           width: 8,
           height: 8,
-          decoration: const BoxDecoration(shape: BoxShape.circle, color: kInk),
+          decoration: BoxDecoration(shape: BoxShape.circle, color: cInk),
         );
     return Padding(
-      padding: const EdgeInsets.only(top: 26),
-      child: Column(children: [dot(), const SizedBox(height: 26), dot()]),
+      padding: EdgeInsets.only(top: 26),
+      child: Column(children: [dot(), SizedBox(height: 26), dot()]),
     );
   }
 
@@ -1358,18 +2759,18 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
         });
       },
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        width: 38,
-        height: 38,
+        duration: Duration(milliseconds: 200),
+        width: 40,
+        height: 40,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: on ? kAccent : kGlass,
+          color: on ? cAccent : cFaint,
         ),
         child: Text(
           kDayLabels[day - 1].substring(0, 1),
           style: TextStyle(
-            color: on ? const Color(0xFF1B1210) : kInk,
+            color: on ? cOnAccent : cInk,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -1379,26 +2780,13 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
 
   Widget _preset(String label, Set<int> days) {
     final selected = _days.length == days.length && _days.containsAll(days);
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: Pressable(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          setState(() => _days = {...days});
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-            color: selected ? const Color(0x26E8A87C) : kGlass,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: selected ? kAccent : const Color(0x1FFFFFFF),
-            ),
-          ),
-          child: Text(label, style: const TextStyle(color: kInk, fontSize: 13)),
-        ),
-      ),
+    return FilterChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) {
+        HapticFeedback.selectionClick();
+        setState(() => _days = {...days});
+      },
     );
   }
 
@@ -1407,69 +2795,66 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
     final selected = _sound == i;
     final playing = _previewing == i;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: 10),
       child: Pressable(
         onTap: () {
           HapticFeedback.selectionClick();
           setState(() => _sound = i);
         },
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+          duration: Duration(milliseconds: 200),
+          padding: EdgeInsets.fromLTRB(14, 10, 8, 10),
           decoration: BoxDecoration(
-            color: selected ? const Color(0x26E8A87C) : kGlass,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: selected ? kAccent : const Color(0x1FFFFFFF),
-            ),
+            color: selected ? cAccentSoft : cGlass,
+            borderRadius: BorderRadius.circular(selected ? rad(32) : rad(18)),
           ),
           child: Row(
             children: [
               Container(
                 width: 44,
                 height: 44,
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Color(0x1FFFFFFF),
+                  color: cFaint,
                 ),
-                child: Icon(s.icon, color: kInk),
+                child: Icon(s.icon, color: cInk),
               ),
-              const SizedBox(width: 14),
+              SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       s.label,
-                      style: const TextStyle(
-                        color: kInk,
+                      style: TextStyle(
+                        color: cInk,
                         fontSize: 17,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    SizedBox(height: 2),
                     Text(
                       s.subtitle,
-                      style: const TextStyle(color: kDim, fontSize: 13),
+                      style: TextStyle(color: cDim, fontSize: 13),
                     ),
                   ],
                 ),
               ),
-              IconButton(
+              IconButton.filledTonal(
                 onPressed: () => _togglePreview(i),
                 tooltip: playing ? 'Stop preview' : 'Preview sound',
                 icon: Icon(
-                  playing ? Icons.stop_circle_outlined : Icons.play_circle_outline,
-                  color: kInk,
-                  size: 30,
+                  playing ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                  size: 28,
                 ),
               ),
+              SizedBox(width: 4),
               AnimatedOpacity(
-                duration: const Duration(milliseconds: 200),
+                duration: Duration(milliseconds: 200),
                 opacity: selected ? 1 : 0,
-                child: const Icon(Icons.check_circle, color: kAccent),
+                child: Icon(Icons.check_circle, color: cAccent),
               ),
-              const SizedBox(width: 6),
+              SizedBox(width: 6),
             ],
           ),
         ),
@@ -1477,41 +2862,48 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
     );
   }
 
-  Widget _challengeTile(int value) {
-    final selected = _challenge == value;
-    return Expanded(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Pressable(
-          onTap: () {
-            HapticFeedback.selectionClick();
-            setState(() => _challenge = value);
-          },
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            height: 84,
-            decoration: BoxDecoration(
-              color: selected ? const Color(0x26E8A87C) : kGlass,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: selected ? kAccent : const Color(0x1FFFFFFF),
-              ),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(challengeIcon(value), color: selected ? kAccent : kInk),
-                const SizedBox(height: 6),
-                Text(
-                  challengeLabel(value),
-                  style: const TextStyle(
-                    color: kInk,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+  // Floating pill, like the bar on the main screen.
+  Widget _saveBar() {
+    return Container(
+      padding: EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: cBar,
+        borderRadius: BorderRadius.circular(40),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x33000000),
+            blurRadius: 24,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Pressable(
+        onTap: () {
+          HapticFeedback.lightImpact();
+          Navigator.of(context).pop(_result());
+        },
+        child: Container(
+          constraints: BoxConstraints(minWidth: 230, minHeight: 56),
+          padding: EdgeInsets.symmetric(horizontal: 28),
+          decoration: BoxDecoration(
+            color: cAccent,
+            borderRadius: BorderRadius.circular(30),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.check, color: cOnAccent),
+              SizedBox(width: 8),
+              Text(
+                'Save alarm',
+                style: TextStyle(
+                  color: cOnAccent,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1530,40 +2922,35 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
 
   @override
   Widget build(BuildContext context) {
+    StyleScope.watch(context);
     return Scaffold(
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+      floatingActionButton: _saveBar(),
       body: Container(
-        decoration: kBackground,
+        decoration: cBackground,
         child: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+          child: constrained(ListView(
+            padding: EdgeInsets.fromLTRB(16, 8, 16, 120),
             children: [
               Row(
                 children: [
                   TextButton(
                     onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Cancel'),
+                    child: Text('Cancel'),
                   ),
-                  const Spacer(),
+                  Spacer(),
                   Text(
                     widget.isNew ? 'New alarm' : 'Edit alarm',
-                    style: const TextStyle(
-                      color: kInk,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
+                    style: TextStyle(
+                      color: cInk,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const Spacer(),
-                  FilledButton(
-                    onPressed: () => Navigator.of(context).pop(_result()),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: kAccent,
-                      foregroundColor: kNavy,
-                    ),
-                    child: const Text('Save'),
-                  ),
+                  SizedBox(width: 64),
                 ],
               ),
-              const SizedBox(height: 16),
+              SizedBox(height: 16),
               Entrance(
                 index: 0,
                 child: _card(
@@ -1577,7 +2964,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                           Expanded(child: _dotBlock(two(_minute), 'MINUTE')),
                         ],
                       ),
-                      const SizedBox(height: 16),
+                      SizedBox(height: 16),
                       Row(
                         children: [
                           Expanded(
@@ -1601,20 +2988,16 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                 ),
               ),
               sectionTitle('Label'),
-              _card(
-                TextField(
-                  controller: _labelCtl,
-                  maxLength: 30,
-                  textCapitalization: TextCapitalization.sentences,
-                  style: const TextStyle(color: kInk, fontSize: 16),
-                  cursorColor: kAccent,
-                  decoration: const InputDecoration(
-                    hintText: 'e.g. Gym, Work, School',
-                    hintStyle: TextStyle(color: kDim),
-                    counterText: '',
-                    border: InputBorder.none,
-                    isDense: true,
-                  ),
+              TextField(
+                controller: _labelCtl,
+                maxLength: 30,
+                textCapitalization: TextCapitalization.sentences,
+                style: TextStyle(color: cInk, fontSize: 16),
+                decoration: InputDecoration(
+                  hintText: 'e.g. Gym, Work, School',
+                  hintStyle: TextStyle(color: cDim),
+                  counterText: '',
+                  prefixIcon: Icon(Icons.label_outline, color: cDim),
                 ),
               ),
               sectionTitle('Repeat'),
@@ -1628,8 +3011,10 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [for (var d = 1; d <= 7; d++) _dayDot(d)],
                       ),
-                      const SizedBox(height: 14),
-                      Row(
+                      SizedBox(height: 14),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
                         children: [
                           _preset('Weekdays', {1, 2, 3, 4, 5}),
                           _preset('Every day', {1, 2, 3, 4, 5, 6, 7}),
@@ -1656,15 +3041,16 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                     children: [
                       Text(
                         'Volume rises gently over $_fade min',
-                        style: const TextStyle(color: kInk, fontSize: 15),
+                        style: TextStyle(color: cInk, fontSize: 15),
                       ),
                       Slider(
                         min: 1,
                         max: 15,
-                        divisions: 14,
                         value: _fade.toDouble(),
-                        label: '$_fade min',
-                        onChanged: (v) => setState(() => _fade = v.round()),
+                        onChanged: (v) {
+                          if (v.round() != _fade) HapticFeedback.selectionClick();
+                          setState(() => _fade = v.round());
+                        },
                       ),
                     ],
                   ),
@@ -1677,31 +3063,47 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          _challengeTile(kChallengeNone),
-                          _challengeTile(kChallengeMath),
-                          _challengeTile(kChallengeShake),
-                        ],
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<int>(
+                          showSelectedIcon: false,
+                          segments: [
+                            for (final c in [
+                              kChallengeNone,
+                              kChallengeMath,
+                              kChallengeShake,
+                            ])
+                              ButtonSegment<int>(
+                                value: c,
+                                icon: Icon(challengeIcon(c)),
+                                label: Text(challengeLabel(c)),
+                              ),
+                          ],
+                          selected: {_challenge},
+                          onSelectionChanged: (v) {
+                            HapticFeedback.selectionClick();
+                            setState(() => _challenge = v.first);
+                          },
+                        ),
                       ),
-                      const SizedBox(height: 14),
+                      SizedBox(height: 14),
                       AnimatedSize(
-                        duration: const Duration(milliseconds: 200),
+                        duration: Duration(milliseconds: 200),
                         alignment: Alignment.topLeft,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               _challengeHint,
-                              style: const TextStyle(color: kInk, fontSize: 14),
+                              style: TextStyle(color: cInk, fontSize: 14),
                             ),
                             if (_challenge != kChallengeNone) ...[
-                              const SizedBox(height: 6),
-                              const Text(
+                              SizedBox(height: 6),
+                              Text(
                                 'The alarm keeps ringing until it is solved. '
                                 'An "I\'m awake" button appears after 5 minutes, '
                                 'so you can never get stuck.',
-                                style: TextStyle(color: kDim, fontSize: 12.5),
+                                style: TextStyle(color: cDim, fontSize: 12.5),
                               ),
                             ],
                           ],
@@ -1712,20 +3114,29 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                 ),
               ),
               if (!widget.isNew) ...[
-                const SizedBox(height: 20),
-                Center(
-                  child: TextButton(
-                    onPressed: () =>
-                        Navigator.of(context).pop(const DeleteAlarm()),
-                    child: const Text(
-                      'Delete alarm',
-                      style: TextStyle(color: Color(0xFFE57373)),
+                SizedBox(height: 20),
+                SizedBox(
+                  width: double.infinity,
+                  height: 58,
+                  child: FilledButton(
+                    onPressed: () {
+                      HapticFeedback.mediumImpact();
+                      Navigator.of(context).pop(DeleteAlarm());
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Color(0xFFFC2F45),
+                      foregroundColor: Colors.white,
+                      textStyle: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
+                    child: Text('Delete alarm'),
                   ),
                 ),
               ],
             ],
-          ),
+          )),
         ),
       ),
     );
@@ -1807,11 +3218,11 @@ class _RingingPageState extends State<RingingPage>
     if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
-  // See-through "slide to stop" bar with a mute icon in the handle.
+  // Dark pill with a round handle (amber rim, mute icon) you slide to stop.
   Widget _slideToStop() {
     return LayoutBuilder(
       builder: (context, c) {
-        const thumb = 60.0;
+        const thumb = 68.0;
         final maxX = c.maxWidth - thumb;
         final frac = maxX <= 0 ? 0.0 : (_slideX / maxX).clamp(0.0, 1.0);
         return SizedBox(
@@ -1820,17 +3231,23 @@ class _RingingPageState extends State<RingingPage>
             children: [
               Container(
                 decoration: BoxDecoration(
+                  color: const Color(0xD91A1A1A),
                   borderRadius: BorderRadius.circular(thumb / 2),
-                  border: Border.all(color: kGlassBorder),
+                  border: Border.all(color: const Color(0x14FFFFFF)),
                 ),
-                alignment: Alignment.center,
+                padding: const EdgeInsets.only(left: thumb + 18),
+                alignment: Alignment.centerLeft,
                 child: AnimatedBuilder(
                   animation: _pulse,
                   builder: (context, _) => Opacity(
-                    opacity: (1 - frac) * (0.6 + 0.4 * _pulse.value),
+                    opacity: (1 - frac) * (0.65 + 0.35 * _pulse.value),
                     child: const Text(
-                      'Slide to stop',
-                      style: TextStyle(color: kInk, fontSize: 16, letterSpacing: 1),
+                      'slide to stop',
+                      style: TextStyle(
+                        color: Color(0xFF9A9A9A),
+                        fontSize: 20,
+                        fontWeight: FontWeight.w400,
+                      ),
                     ),
                   ),
                 ),
@@ -1860,12 +3277,35 @@ class _RingingPageState extends State<RingingPage>
                   child: Container(
                     width: thumb,
                     height: thumb,
-                    decoration: BoxDecoration(
+                    padding: const EdgeInsets.all(1.6),
+                    decoration: const BoxDecoration(
                       shape: BoxShape.circle,
-                      color: const Color(0x1AFFFFFF),
-                      border: Border.all(color: const Color(0x66FFFFFF)),
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Color(0xFFFFB02E),
+                          Color(0x33FFFFFF),
+                          Color(0x14FFFFFF),
+                        ],
+                        stops: [0.0, 0.4, 1.0],
+                      ),
                     ),
-                    child: const Icon(Icons.volume_off, color: kInk),
+                    child: Container(
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFF2C2C2C), Color(0xFF171717)],
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.volume_off,
+                        color: Colors.white,
+                        size: 30,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1912,7 +3352,9 @@ class _RingingPageState extends State<RingingPage>
 
     return PopScope(
       canPop: false,
-      child: Scaffold(
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: overlayFor(false),
+        child: Scaffold(
         backgroundColor: kNavy,
         body: Stack(
           children: [
@@ -1959,7 +3401,7 @@ class _RingingPageState extends State<RingingPage>
                     const SizedBox(height: 18),
                     Padding(
                       padding: EdgeInsets.symmetric(horizontal: locked ? 48 : 16),
-                      child: DotClock(text: clock),
+                      child: ClockText(text: clock, color: kInk, fill: true),
                     ),
                     if (counting && !locked) ...[
                       const SizedBox(height: 36),
@@ -1972,7 +3414,10 @@ class _RingingPageState extends State<RingingPage>
                         ),
                       ),
                       const SizedBox(height: 12),
-                      SizedBox(width: 150, child: DotClock(text: mmss(left))),
+                      SizedBox(
+                        width: 150,
+                        child: ClockText(text: mmss(left), color: kInk, fill: true),
+                      ),
                     ],
                     Spacer(flex: locked ? 1 : 4),
                     if (_challenge == kChallengeMath)
@@ -1993,6 +3438,7 @@ class _RingingPageState extends State<RingingPage>
               ),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -2095,7 +3541,7 @@ class _MathChallengeState extends State<MathChallenge>
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: kGlass,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(26),
               border: Border.all(color: const Color(0x1FFFFFFF)),
             ),
             child: label,
