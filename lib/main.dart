@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:ui' show FontFeature;
 
 import 'package:alarm/alarm.dart';
 import 'package:android_intent_plus/android_intent.dart';
@@ -148,7 +147,7 @@ Color get cLine => gScheme.outlineVariant;
 Color get cFaint => gScheme.surfaceContainerHighest;
 Color get cAccentSoft => gScheme.primaryContainer;
 Color get cOnAccentSoft => gScheme.onPrimaryContainer;
-Color get cAccentLine => gScheme.primary.withOpacity(0.55);
+Color get cAccentLine => gScheme.primary.withValues(alpha: 0.55);
 Color get cSheet => gScheme.surfaceContainerLow;
 Color get cBar => gScheme.surfaceContainerHigh;
 Color get cGlassBorder => gScheme.outlineVariant;
@@ -524,7 +523,7 @@ class _DotClockPainter extends CustomPainter {
   final bool showUnlit;
   final Color? color;
   final bool light = gLight;
-  final int tone = gScheme.primary.value ^ gScheme.surface.value;
+  final int tone = gScheme.primary.toARGB32() ^ gScheme.surface.toARGB32();
   _DotClockPainter(this.text, this.cell, this.showUnlit, this.color);
 
   @override
@@ -1039,19 +1038,98 @@ class AlarmListPage extends StatefulWidget {
   State<AlarmListPage> createState() => _AlarmListPageState();
 }
 
-class _AlarmListPageState extends State<AlarmListPage> {
+class _AlarmListPageState extends State<AlarmListPage>
+    with WidgetsBindingObserver {
   static const int testAlarmId = 2000000000;
-  static const int daysAhead = 21; // how far ahead repeating alarms are scheduled
+  static const int daysAhead = 45; // how far ahead repeating alarms are scheduled
   static const int maxAlarms = 10;
 
   List<AlarmEntry> _alarms = [];
   bool _loaded = false;
   Timer? _tick;
   int _tab = 0; // 0 = alarms, 1 = settings
+  List<String> _problems = []; // permissions that are switched off
+
+  // Checks the permissions the phone lets us read; shown as a banner if any is off.
+  Future<void> _checkProblems() async {
+    final found = <String>[];
+    try {
+      if (!await Permission.notification.isGranted) found.add('Notifications');
+      if (!await Permission.scheduleExactAlarm.isGranted) {
+        found.add('Exact alarms');
+      }
+      if (!await Permission.systemAlertWindow.isGranted) {
+        found.add('Show on top');
+      }
+    } catch (_) {}
+    if (mounted && found.join() != _problems.join()) {
+      setState(() => _problems = found);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkProblems();
+  }
+
+  Widget _problemBanner() {
+    return Padding(
+      padding: EdgeInsets.only(top: 16),
+      child: Pressable(
+        onTap: () async {
+          await Navigator.of(context).push(
+            softRoute<void>(WelcomePage(fromSettings: true)),
+          );
+          _checkProblems();
+        },
+        child: Container(
+          width: double.infinity,
+          padding: EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: gScheme.errorContainer,
+            borderRadius: BorderRadius.circular(rad(24)),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.warning_amber_rounded,
+                  color: gScheme.onErrorContainer),
+              SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Your alarm may not ring',
+                      style: TextStyle(
+                        color: gScheme.onErrorContainer,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      '${_problems.join(', ')} ${_problems.length == 1 ? 'is' : 'are'} off. Tap to fix.',
+                      style: TextStyle(
+                        color: gScheme.onErrorContainer,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right, color: gScheme.onErrorContainer),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _checkProblems();
     _load();
     // Keep "Rings in ..." fresh.
     _tick = Timer.periodic(Duration(seconds: 30), (_) {
@@ -1061,6 +1139,7 @@ class _AlarmListPageState extends State<AlarmListPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tick?.cancel();
     super.dispose();
   }
@@ -1602,7 +1681,7 @@ class _AlarmListPageState extends State<AlarmListPage> {
                     Text(
                       ringsIn(next.when),
                       style: TextStyle(
-                        color: cOnAccentSoft.withOpacity(0.8),
+                        color: cOnAccentSoft.withValues(alpha: 0.8),
                         fontSize: 15,
                       ),
                     ),
@@ -1613,13 +1692,13 @@ class _AlarmListPageState extends State<AlarmListPage> {
                           Icon(
                             challengeIcon(a.challenge),
                             size: 16,
-                            color: cOnAccentSoft.withOpacity(0.8),
+                            color: cOnAccentSoft.withValues(alpha: 0.8),
                           ),
                           SizedBox(width: 5),
                           Text(
                             '${challengeLabel(a.challenge)} challenge',
                             style: TextStyle(
-                              color: cOnAccentSoft.withOpacity(0.8),
+                              color: cOnAccentSoft.withValues(alpha: 0.8),
                               fontSize: 13,
                             ),
                           ),
@@ -1904,6 +1983,7 @@ class _AlarmListPageState extends State<AlarmListPage> {
           alignment: Alignment.centerLeft,
           child: pageTitle('ALARMS', 'Alarms', 190),
         ),
+        if (_problems.isNotEmpty && gWelcomeDone) _problemBanner(),
         heading('Next wakeup'),
         AnimatedSwitcher(
           duration: Duration(milliseconds: 350),
@@ -3844,8 +3924,8 @@ class _RingingPageState extends State<RingingPage>
                         center: const Alignment(0, 0.5),
                         radius: 0.95 + 0.1 * b,
                         colors: [
-                          const Color(0xFFD2652B).withOpacity((0.35 + 0.45 * p) * k),
-                          const Color(0xFF7A3317).withOpacity((0.25 + 0.3 * p) * k),
+                          const Color(0xFFD2652B).withValues(alpha: (0.35 + 0.45 * p) * k),
+                          const Color(0xFF7A3317).withValues(alpha: (0.25 + 0.3 * p) * k),
                           Colors.transparent,
                         ],
                         stops: const [0.0, 0.5, 1.0],
@@ -4003,8 +4083,8 @@ class _GoodMorningPageState extends State<GoodMorningPage> {
                         center: const Alignment(0, 0.3),
                         radius: 1.0,
                         colors: [
-                          const Color(0xFFD2652B).withOpacity(0.55),
-                          const Color(0xFF7A3317).withOpacity(0.3),
+                          const Color(0xFFD2652B).withValues(alpha: 0.55),
+                          const Color(0xFF7A3317).withValues(alpha: 0.3),
                           Colors.transparent,
                         ],
                         stops: const [0.0, 0.5, 1.0],
