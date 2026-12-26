@@ -55,7 +55,7 @@ Aggressive battery saving can stop alarms from ringing. In the phone's settings,
 
 - Code: see [LICENSE](LICENSE).
 - Inter font: SIL Open Font License 1.1.
-- Sounds (`assets/rain.mp3`, `assets/morning.mp3`, `assets/ocean.mp3`): _add the source, author and license of each recording here._
+- Sounds (`assets/rain.mp3`, `assets/morning.mp3`, `assets/ocean.mp3`): sounds are from pixabay. 
 
 ## Contributing
 
