@@ -10,11 +10,46 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
+import 'package:screen_brightness/screen_brightness.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timezone/timezone.dart' as tz;
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 const String kAppName = 'Daylight';
+
+// Talks to MainActivity.kt: show over the lock screen only while an alarm rings.
+const MethodChannel _lockCh = MethodChannel('daylight/lock');
+
+Future<void> setOverLock(bool on) async {
+  try {
+    await _lockCh.invokeMethod('overLock', on);
+  } catch (_) {}
+}
+
+// After an alarm is over: close the app if the phone is still locked (back to
+// the lock screen), otherwise just return to the alarm list.
+Future<void> leaveAfterAlarm(NavigatorState nav) async {
+  final locked = await isPhoneLocked();
+  await setOverLock(false);
+  if (locked) {
+    await SystemNavigator.pop();
+  } else {
+    nav.popUntil((route) => route.isFirst);
+  }
+}
+
+Future<bool> isPhoneLocked() async {
+  try {
+    return (await _lockCh.invokeMethod<bool>('isLocked')) ?? false;
+  } catch (_) {
+    return false;
+  }
+}
+const int kSnoozeId = 2000000001; // the one pending snoozed ring
 const Color kInk = Color(0xFFF3E9DC); // warm white
 const Color kDim = Color(0x99F3E9DC); // softer warm white
 const Color kAccent = Color(0xFFE8A87C); // soft amber
@@ -28,6 +63,7 @@ const Color kGlassBorder = Color(0x40FFFFFF); // thin see-through outline
 // a full Material 3 ColorScheme: dark, light, or the phone's wallpaper colours.
 final ValueNotifier<int> themeModeN = ValueNotifier<int>(0); // 0 dark, 1 light, 2 system
 final ValueNotifier<bool> dotMatrixN = ValueNotifier<bool>(true);
+final ValueNotifier<bool> sunriseN = ValueNotifier<bool>(true); // gradual screen brightness
 final ValueNotifier<bool> expressiveN = ValueNotifier<bool>(true);
 final ValueNotifier<bool> dynamicN = ValueNotifier<bool>(false); // wallpaper colours
 bool gLight = false; // worked out in WakeUpApp.build
@@ -194,6 +230,14 @@ Future<void> setExpressive(bool on) async {
   } catch (_) {}
 }
 
+Future<void> setSunrise(bool on) async {
+  sunriseN.value = on;
+  try {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('sunrise_brightness', on);
+  } catch (_) {}
+}
+
 Future<void> setDotMatrix(bool on) async {
   dotMatrixN.value = on;
   try {
@@ -250,12 +294,12 @@ class WakeSound {
 const List<WakeSound> kSounds = [
   WakeSound('Rain', 'Steady rain, soft and close', Icons.water_drop,
       'assets/rain.mp3'),
-  WakeSound('Birds', 'Early birdsong, bright and airy', Icons.eco,
+  WakeSound('Forest', 'Early birdsong with rain', Icons.eco,
       'assets/morning.mp3'),
   WakeSound('Ocean', 'Rolling waves, slow and deep', Icons.waves,
       'assets/ocean.mp3'),
-  WakeSound('Birds only', 'Clear birdsong, nothing else', Icons.flutter_dash,
-      'assets/birds_only.mp3'),
+  WakeSound('Birds', 'Clear birdsong, nothing else', Icons.flutter_dash,
+      'assets/birds.mp3'),
 ];
 
 const List<String> kDayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -292,6 +336,10 @@ class AlarmEntry {
   String label;
   bool enabled;
   int? onceAtMs; // next ring time for a one-time alarm
+  int snooze; // minutes, 0 = off
+  int? skipMs; // one ring time to skip ("skip next alarm")
+  bool bedtime; // optional wind-down reminder
+  int sleepHours; // length of the night the reminder aims for
 
   AlarmEntry({
     required this.slot,
@@ -304,6 +352,10 @@ class AlarmEntry {
     this.label = '',
     this.enabled = false,
     this.onceAtMs,
+    this.snooze = 0,
+    this.skipMs,
+    this.bedtime = false,
+    this.sleepHours = 8,
   }) : days = days ?? <int>{};
 
   AlarmEntry copy() => AlarmEntry(
@@ -317,6 +369,10 @@ class AlarmEntry {
         label: label,
         enabled: enabled,
         onceAtMs: onceAtMs,
+        snooze: snooze,
+        skipMs: skipMs,
+        bedtime: bedtime,
+        sleepHours: sleepHours,
       );
 
   Map<String, dynamic> toJson() => {
@@ -330,6 +386,10 @@ class AlarmEntry {
         'label': label,
         'enabled': enabled,
         'onceAt': onceAtMs,
+        'snooze': snooze,
+        'skipMs': skipMs,
+        'bedtime': bedtime,
+        'sleepHours': sleepHours,
       };
 
   factory AlarmEntry.fromJson(Map<String, dynamic> j) => AlarmEntry(
@@ -343,6 +403,10 @@ class AlarmEntry {
         label: (j['label'] as String?) ?? '',
         enabled: (j['enabled'] as bool?) ?? false,
         onceAtMs: j['onceAt'] as int?,
+        snooze: ((j['snooze'] as int?) ?? 0).clamp(0, 30).toInt(),
+        skipMs: j['skipMs'] as int?,
+        bedtime: (j['bedtime'] as bool?) ?? false,
+        sleepHours: ((j['sleepHours'] as int?) ?? 8).clamp(5, 10).toInt(),
       );
 }
 
@@ -584,7 +648,13 @@ BoxDecoration glass({
 class Pressable extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
-  const Pressable({super.key, required this.child, this.onTap});
+  final VoidCallback? onLongPress;
+  const Pressable({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.onLongPress,
+  });
 
   @override
   State<Pressable> createState() => _PressableState();
@@ -621,6 +691,7 @@ class _PressableState extends State<Pressable>
       onTapUp: (_) => _to(1.0),
       onTapCancel: () => _to(1.0),
       onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
       child: AnimatedBuilder(
         animation: _c,
         builder: (context, child) => Transform.scale(scale: _c.value, child: child),
@@ -681,36 +752,6 @@ Route<T> softRoute<T>(Widget page, {bool slide = true}) {
   );
 }
 
-Future<void> showBatteryGuide(BuildContext context) async {
-  await showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (ctx) => AlertDialog(
-      title: Text('Make sure your alarm rings'),
-      content: SingleChildScrollView(
-        child: Text(
-          'Some phones, especially Samsung, put apps to sleep to save '
-          'battery. That can stop an alarm from ringing.\n\n'
-          'Tap "Open settings", then:\n'
-          '1. Tap Battery\n'
-          '2. Choose Unrestricted\n\n'
-          'Then come back here and tap Done.',
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => openAppSettings(),
-          child: Text('Open settings'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: Text('Done'),
-        ),
-      ],
-    ),
-  );
-}
-
 // Small letter-spaced heading used on the edit screen.
 Widget sectionTitle(String title) {
   return Padding(
@@ -747,14 +788,38 @@ Widget heading(String title) {
 // False until the welcome (permissions) screen has been finished once.
 bool gWelcomeDone = true;
 
+// True while the good-morning screen is showing after an alarm is stopped.
+bool gGreeting = false;
+// Right after a stop, ignore "alarm ended" events so the greeting is not closed.
+DateTime gIgnoreStopUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
+// ---------- bedtime reminders (plain notifications) ----------
+
+final FlutterLocalNotificationsPlugin gNotes = FlutterLocalNotificationsPlugin();
+bool gNotesReady = false;
+
+Future<void> initNotifications() async {
+  try {
+    await gNotes.initialize(
+      settings: const InitializationSettings(
+        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      ),
+    );
+    gNotesReady = true;
+  } catch (_) {}
+}
+
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   await Alarm.init();
+  await initNotifications();
   try {
     final prefs = await SharedPreferences.getInstance();
     themeModeN.value = (prefs.getInt('theme_mode') ?? 0).clamp(0, 2).toInt();
     dotMatrixN.value = prefs.getBool('dot_matrix') ?? true;
+    sunriseN.value = prefs.getBool('sunrise_brightness') ?? true;
     expressiveN.value = prefs.getBool('expressive') ?? true;
     dynamicN.value = prefs.getBool('dynamic_color') ?? false;
     gWelcomeDone = prefs.getBool('welcome_done') ?? false;
@@ -785,6 +850,7 @@ class _WakeUpAppState extends State<WakeUpApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     themeModeN.addListener(_restyle);
     dotMatrixN.addListener(_restyle);
+    sunriseN.addListener(_restyle);
     expressiveN.addListener(_restyle);
     dynamicN.addListener(_restyle);
     _sub = Alarm.ringing.listen(_onRinging);
@@ -800,6 +866,7 @@ class _WakeUpAppState extends State<WakeUpApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     themeModeN.removeListener(_restyle);
     dotMatrixN.removeListener(_restyle);
+    sunriseN.removeListener(_restyle);
     expressiveN.removeListener(_restyle);
     dynamicN.removeListener(_restyle);
     _sub?.cancel();
@@ -816,7 +883,11 @@ class _WakeUpAppState extends State<WakeUpApp> with WidgetsBindingObserver {
     final alarms = alarmSet.alarms;
     if (alarms.isEmpty) {
       // Alarm was stopped (for example from the notification button).
-      nav.popUntil((route) => route.isFirst);
+      if (_ringShown &&
+          !gGreeting &&
+          DateTime.now().isAfter(gIgnoreStopUntil)) {
+        leaveAfterAlarm(nav);
+      }
       _ringShown = false;
       return;
     }
@@ -1014,7 +1085,10 @@ class _AlarmListPageState extends State<AlarmListPage> {
         result.add(when); // no repeat days: just the next occurrence
         break;
       }
-      if (a.days.contains(when.weekday)) result.add(when);
+      if (a.days.contains(when.weekday) &&
+          when.millisecondsSinceEpoch != a.skipMs) {
+        result.add(when);
+      }
     }
     return result;
   }
@@ -1106,18 +1180,16 @@ class _AlarmListPageState extends State<AlarmListPage> {
         }
         continue;
       }
-      for (final when in _upcoming(a)) {
+      final ups = _upcoming(a);
+      for (final when in ups) {
         await Alarm.set(alarmSettings: _buildSettings(a, when));
       }
+      await _cancelBedtimeOnly(a);
+      await _scheduleBedtime(a, ups);
     }
     await _saveAll();
     if (mounted) setState(() {});
 
-    // First launch: show the battery guide once.
-    if (prefs.getBool('onboarded') != true) {
-      if (mounted) await showBatteryGuide(context);
-      await prefs.setBool('onboarded', true);
-    }
   }
 
   // ---------- alarm scheduling ----------
@@ -1136,7 +1208,9 @@ class _AlarmListPageState extends State<AlarmListPage> {
       warningNotificationOnKill: false,
       androidFullScreenIntent: true,
       androidStopAlarmOnTermination: !locked,
-      payload: '${a.challenge}|${a.label}', // challenge type and label for the ringing screen
+      // challenge | snooze minutes | label, read by the ringing screen
+      payload:
+          '${a.challenge}|${a.challenge == kChallengeNone ? a.snooze : 0}|${a.label}',
       volumeSettings: VolumeSettings.fade(
         volume: 0.8,
         fadeDuration: fade ?? Duration(minutes: a.fade),
@@ -1158,6 +1232,57 @@ class _AlarmListPageState extends State<AlarmListPage> {
       try {
         await Alarm.stop(_idFor(a.slot, d));
       } catch (_) {}
+      if (gNotesReady) {
+        try {
+          await gNotes.cancel(id: _idFor(a.slot, d));
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<void> _cancelBedtimeOnly(AlarmEntry a) async {
+    if (!gNotesReady) return;
+    final now = DateTime.now();
+    for (var i = 0; i <= daysAhead + 1; i++) {
+      final d = DateTime(now.year, now.month, now.day + i);
+      try {
+        await gNotes.cancel(id: _idFor(a.slot, d));
+      } catch (_) {}
+    }
+  }
+
+  // One "time to wind down" notification before each upcoming ring.
+  Future<void> _scheduleBedtime(AlarmEntry a, List<DateTime> rings) async {
+    if (!a.bedtime || !gNotesReady) return;
+    final lead = Duration(hours: a.sleepHours, minutes: 30);
+    final clock = '${a.hour}:${two(a.minute)}';
+    for (final when in rings) {
+      final at = when.subtract(lead);
+      if (!at.isAfter(DateTime.now())) continue;
+      final details = const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'bedtime',
+          'Bedtime reminder',
+          channelDescription: 'A gentle reminder to wind down before bed',
+          importance: Importance.defaultImportance,
+          priority: Priority.defaultPriority,
+        ),
+      );
+      Future<void> go(AndroidScheduleMode mode) => gNotes.zonedSchedule(
+            id: _idFor(a.slot, when),
+            title: 'Time to wind down for $clock',
+            body: '${a.sleepHours} h of sleep and your gentle wake-up is waiting.',
+            scheduledDate: tz.TZDateTime.from(at, tz.UTC),
+            notificationDetails: details,
+            androidScheduleMode: mode,
+          );
+      try {
+        await go(AndroidScheduleMode.exactAllowWhileIdle);
+      } catch (_) {
+        try {
+          await go(AndroidScheduleMode.inexactAllowWhileIdle);
+        } catch (_) {}
+      }
     }
   }
 
@@ -1169,6 +1294,7 @@ class _AlarmListPageState extends State<AlarmListPage> {
       for (final when in up) {
         await Alarm.set(alarmSettings: _buildSettings(a, when));
       }
+      await _scheduleBedtime(a, up);
       a.onceAtMs = a.days.isEmpty && up.isNotEmpty
           ? up.first.millisecondsSinceEpoch
           : null;
@@ -1203,6 +1329,47 @@ class _AlarmListPageState extends State<AlarmListPage> {
     a.enabled = on;
     await _applyEntry(a);
     if (mounted) setState(() {});
+  }
+
+  bool _isSkipped(AlarmEntry a) =>
+      a.enabled &&
+      a.days.isNotEmpty &&
+      a.skipMs != null &&
+      a.skipMs! > DateTime.now().millisecondsSinceEpoch;
+
+  // Long-press an alarm: skip its next ring (or bring it back).
+  Future<void> _toggleSkip(AlarmEntry a) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (!a.enabled || a.days.isEmpty) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text('Skip works for repeating alarms that are on'),
+        ));
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    final wasSkipped = _isSkipped(a);
+    a.skipMs = null;
+    var msg = 'Next ring is back on';
+    if (!wasSkipped) {
+      final up = _upcoming(a);
+      if (up.isEmpty) return;
+      a.skipMs = up.first.millisecondsSinceEpoch;
+      msg = 'Skipping ${dayWord(up.first).toLowerCase()} '
+          '${two(a.hour)}:${two(a.minute)}';
+    }
+    await _applyEntry(a);
+    if (!mounted) return;
+    setState(() {});
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        action: wasSkipped
+            ? null
+            : SnackBarAction(label: 'Undo', onPressed: () => _toggleSkip(a)),
+      ));
   }
 
   Future<void> _openEditor(AlarmEntry? existing) async {
@@ -1519,6 +1686,7 @@ class _AlarmListPageState extends State<AlarmListPage> {
       padding: EdgeInsets.only(bottom: expressiveN.value ? 3 : 10),
       child: Pressable(
         onTap: () => _openEditor(a),
+        onLongPress: () => _toggleSkip(a),
         child: AnimatedContainer(
           duration: Duration(milliseconds: 250),
           padding: EdgeInsets.fromLTRB(22, 18, 14, 18),
@@ -1566,6 +1734,7 @@ class _AlarmListPageState extends State<AlarmListPage> {
                           _chip(Icons.event_repeat, repeatSummary(a.days)),
                           _chip(soundOf(a).icon, soundOf(a).label),
                           _chip(Icons.timer_outlined, '${a.fade} min'),
+                          if (_isSkipped(a)) _chip(Icons.skip_next, 'Skipping next'),
                           if (a.challenge != kChallengeNone)
                             _chip(
                               challengeIcon(a.challenge),
@@ -1814,6 +1983,8 @@ class SettingsView extends StatelessWidget {
   final VoidCallback onTest;
   const SettingsView({super.key, required this.onTest});
 
+  static final Future<PackageInfo> _info = PackageInfo.fromPlatform();
+
   // A tappable card that opens to show a group of settings.
   Widget _section(
       IconData icon, String title, String subtitle, List<Widget> items) {
@@ -1985,6 +2156,13 @@ class SettingsView extends StatelessWidget {
             expressiveN.value,
             setExpressive,
           ),
+          _switchRow(
+            Icons.wb_twilight,
+            'Sunrise brightness',
+            'The alarm screen starts dim and brightens with the sound.',
+            sunriseN.value,
+            setSunrise,
+          ),
         ]),
 
         // 1. The things that decide whether the alarm actually rings.
@@ -2049,6 +2227,21 @@ class SettingsView extends StatelessWidget {
             'Private and offline',
             '$kAppName works without internet. Your alarms and settings stay '
                 'on this phone. No accounts, no ads, no tracking.',
+          ),
+          _row(
+            Icons.skip_next_outlined,
+            'Tip: skip one day',
+            'Press and hold a repeating alarm to skip only its next ring.',
+          ),
+          FutureBuilder<PackageInfo>(
+            future: _info,
+            builder: (context, snap) => _row(
+              Icons.tag,
+              'Version',
+              snap.hasData
+                  ? '${snap.data!.version} (build ${snap.data!.buildNumber})'
+                  : (snap.hasError ? 'Unknown' : '...'),
+            ),
           ),
         ]),
       ],
@@ -2589,6 +2782,9 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
   late int _sound = widget.entry.sound;
   late int _fade = widget.entry.fade;
   late int _challenge = widget.entry.challenge;
+  late int _snooze = widget.entry.snooze;
+  late bool _bedtime = widget.entry.bedtime;
+  late int _sleepHours = widget.entry.sleepHours;
   late final TextEditingController _labelCtl =
       TextEditingController(text: widget.entry.label);
   late final FixedExtentScrollController _hourCtl =
@@ -2604,6 +2800,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
   @override
   void dispose() {
     _previewTimer?.cancel();
+    _fadeTimer?.cancel();
     _labelCtl.dispose();
     _player.dispose();
     _hourCtl.dispose();
@@ -2619,6 +2816,9 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
     e.sound = _sound;
     e.fade = _fade;
     e.challenge = _challenge;
+    e.snooze = _snooze;
+    e.bedtime = _bedtime;
+    e.sleepHours = _sleepHours;
     e.label = _labelCtl.text.trim();
     return e;
   }
@@ -2631,15 +2831,71 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
     if (mounted) setState(() => _previewing = null);
   }
 
+  // Preview of the fade-in: the chosen sound rising from silence in 15 seconds.
+  bool _fadePreviewing = false;
+  Timer? _fadeTimer;
+
+  String get _bedtimeAt {
+    final t = DateTime(2000, 1, 1, _hour, _minute)
+        .subtract(Duration(hours: _sleepHours, minutes: 30));
+    return '${two(t.hour)}:${two(t.minute)}';
+  }
+
+  Future<void> _stopFadePreview() async {
+    _fadeTimer?.cancel();
+    try {
+      await _player.stop();
+      await _player.setVolume(1.0);
+    } catch (_) {}
+    if (mounted) setState(() => _fadePreviewing = false);
+  }
+
+  Future<void> _toggleFadePreview() async {
+    HapticFeedback.selectionClick();
+    if (_fadePreviewing) {
+      await _stopFadePreview();
+      return;
+    }
+    await _stopPreview();
+    try {
+      await _player.stop();
+      await _player.setReleaseMode(ReleaseMode.loop);
+      await _player.setVolume(0.0);
+      await _player.play(
+        AssetSource(kSounds[_sound].asset.replaceFirst('assets/', '')),
+      );
+      if (!mounted) return;
+      setState(() => _fadePreviewing = true);
+      final start = DateTime.now();
+      _fadeTimer?.cancel();
+      _fadeTimer = Timer.periodic(Duration(milliseconds: 200), (t) {
+        final f = DateTime.now().difference(start).inMilliseconds / 15000;
+        if (f >= 1) {
+          t.cancel();
+          _player.setVolume(0.8);
+          Future.delayed(Duration(seconds: 3), () {
+            if (mounted && _fadePreviewing) _stopFadePreview();
+          });
+          return;
+        }
+        _player.setVolume(0.8 * f * f); // starts very gently
+      });
+    } catch (_) {
+      if (mounted) setState(() => _fadePreviewing = false);
+    }
+  }
+
   Future<void> _togglePreview(int i) async {
     HapticFeedback.selectionClick();
     _previewTimer?.cancel();
+    if (_fadePreviewing) await _stopFadePreview();
     if (_previewing == i) {
       await _stopPreview();
       return;
     }
     try {
       await _player.stop();
+      await _player.setVolume(1.0);
       await _player.setReleaseMode(ReleaseMode.loop);
       // AssetSource paths are relative to the assets/ folder.
       await _player.play(AssetSource(kSounds[i].asset.replaceFirst('assets/', '')));
@@ -3039,9 +3295,37 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Volume rises gently over $_fade min',
-                        style: TextStyle(color: cInk, fontSize: 15),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            '$_fade min',
+                            style: TextStyle(
+                              color: cAccent,
+                              fontSize: 34,
+                              height: 1.1,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          SizedBox(width: 4),
+                          Tooltip(
+                            message: 'The alarm starts silent and the volume '
+                                'rises gently over this time, so you wake up '
+                                'slowly.',
+                            triggerMode: TooltipTriggerMode.tap,
+                            showDuration: Duration(seconds: 6),
+                            margin: EdgeInsets.symmetric(horizontal: 24),
+                            child: Padding(
+                              padding: EdgeInsets.all(8),
+                              child: Icon(
+                                Icons.info_outline,
+                                size: 22,
+                                color: cDim,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       Slider(
                         min: 1,
@@ -3051,6 +3335,21 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                           if (v.round() != _fade) HapticFeedback.selectionClick();
                           setState(() => _fade = v.round());
                         },
+                      ),
+                      SizedBox(height: 16),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FilledButton.tonalIcon(
+                          onPressed: _toggleFadePreview,
+                          icon: Icon(
+                            _fadePreviewing ? Icons.stop : Icons.play_arrow,
+                          ),
+                          label: Text(
+                            _fadePreviewing
+                                ? 'Stop preview'
+                                : 'Preview wake-up (15 s)',
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -3108,6 +3407,114 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                             ],
                           ],
                         ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_challenge == kChallengeNone) ...[
+                sectionTitle('Snooze'),
+                Entrance(
+                  index: 5,
+                  child: _card(
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: double.infinity,
+                          child: SegmentedButton<int>(
+                            showSelectedIcon: false,
+                            segments: [
+                              for (final m in [0, 5, 10])
+                                ButtonSegment<int>(
+                                  value: m,
+                                  label: Text(m == 0 ? 'Off' : '$m min'),
+                                ),
+                            ],
+                            selected: {_snooze},
+                            onSelectionChanged: (v) {
+                              HapticFeedback.selectionClick();
+                              setState(() => _snooze = v.first);
+                            },
+                          ),
+                        ),
+                        SizedBox(height: 10),
+                        Text(
+                          'Adds a Snooze button to the ringing screen. '
+                          'Not available with a challenge.',
+                          style: TextStyle(color: cDim, fontSize: 12.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              sectionTitle('Bedtime reminder'),
+              Entrance(
+                index: 6,
+                child: _card(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Remind me to wind down',
+                              style: TextStyle(
+                                color: cInk,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          Switch(
+                            value: _bedtime,
+                            onChanged: (v) {
+                              HapticFeedback.selectionClick();
+                              setState(() => _bedtime = v);
+                            },
+                          ),
+                        ],
+                      ),
+                      AnimatedSize(
+                        duration: Duration(milliseconds: 200),
+                        alignment: Alignment.topLeft,
+                        child: _bedtime
+                            ? Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(height: 12),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: SegmentedButton<int>(
+                                      showSelectedIcon: false,
+                                      segments: [
+                                        for (final h in [7, 8, 9])
+                                          ButtonSegment<int>(
+                                            value: h,
+                                            label: Text('$h h sleep'),
+                                          ),
+                                      ],
+                                      selected: {_sleepHours},
+                                      onSelectionChanged: (v) {
+                                        HapticFeedback.selectionClick();
+                                        setState(() => _sleepHours = v.first);
+                                      },
+                                    ),
+                                  ),
+                                  SizedBox(height: 10),
+                                  Text(
+                                    'One notification at $_bedtimeAt: time to '
+                                    'wind down, 30 minutes before a $_sleepHours h night.',
+                                    style: TextStyle(color: cDim, fontSize: 12.5),
+                                  ),
+                                ],
+                              )
+                            : Text(
+                                'Off. A single gentle notification the evening before.',
+                                style: TextStyle(color: cDim, fontSize: 12.5),
+                              ),
                       ),
                     ],
                   ),
@@ -3172,25 +3579,56 @@ class _RingingPageState extends State<RingingPage>
   void initState() {
     super.initState();
     _timer = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
+      if (mounted) {
+        setState(() => _now = DateTime.now());
+        _updateBrightness();
+      }
     });
+    // Keep the screen on and the page above the lock screen while it rings.
+    setOverLock(true);
+    try {
+      WakelockPlus.enable();
+    } catch (_) {}
+    _updateBrightness();
+  }
+
+  // Sunrise: the screen starts dim and brightens along with the sound.
+  double _lastBright = -1;
+  void _updateBrightness() {
+    if (!sunriseN.value) return;
+    final target = (0.04 + 0.96 * Curves.easeIn.transform(_progress))
+        .clamp(0.04, 1.0)
+        .toDouble();
+    if ((target - _lastBright).abs() < 0.02) return;
+    _lastBright = target;
+    try {
+      ScreenBrightness.instance
+          .setApplicationScreenBrightness(target)
+          .catchError((_) {});
+    } catch (_) {}
   }
 
   @override
   void dispose() {
     _timer?.cancel();
     _pulse.dispose();
+    try {
+      ScreenBrightness.instance.resetApplicationScreenBrightness().catchError((_) {});
+      // The good-morning screen keeps the screen on a little longer.
+      if (!gGreeting) WakelockPlus.disable();
+    } catch (_) {}
     super.dispose();
   }
 
-  // Which challenge this alarm uses (stored in the alarm's payload).
-  int get _challenge =>
-      int.tryParse((widget.alarm.payload ?? '').split('|').first) ??
-      kChallengeNone;
+  // The payload is "challenge|snooze minutes|label" (older alarms: "challenge|label").
+  List<String> get _parts => (widget.alarm.payload ?? '').split('|');
+  bool get _newPayload => _parts.length >= 3 && int.tryParse(_parts[1]) != null;
+  int get _challenge => int.tryParse(_parts.first) ?? kChallengeNone;
+  int get _snoozeMin => _newPayload ? int.parse(_parts[1]) : 0;
   String get _label {
-    final p = widget.alarm.payload ?? '';
-    final i = p.indexOf('|');
-    return i < 0 ? '' : p.substring(i + 1);
+    final p = _parts;
+    if (_newPayload) return p.sublist(2).join('|');
+    return p.length > 1 ? p.sublist(1).join('|') : '';
   }
 
   Duration get _fade =>
@@ -3214,8 +3652,44 @@ class _RingingPageState extends State<RingingPage>
   Future<void> _stop() async {
     if (_stopping) return;
     _stopping = true;
+    gGreeting = true;
+    gIgnoreStopUntil = DateTime.now().add(const Duration(seconds: 10));
     await Alarm.stop(widget.alarm.id);
-    if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
+    if (!mounted) {
+      gGreeting = false;
+      return;
+    }
+    Navigator.of(context).pushReplacement(
+      softRoute<void>(GoodMorningPage(), slide: false),
+    );
+  }
+
+  // Ring again after the snooze time, with a short fade.
+  Future<void> _snooze() async {
+    if (_stopping) return;
+    _stopping = true;
+    HapticFeedback.mediumImpact();
+    final when = DateTime.now().add(Duration(minutes: _snoozeMin));
+    gIgnoreStopUntil = DateTime.now().add(const Duration(seconds: 3));
+    await Alarm.stop(widget.alarm.id);
+    try {
+      await Alarm.set(
+        alarmSettings: widget.alarm.copyWith(
+          id: kSnoozeId,
+          dateTime: when,
+          volumeSettings: VolumeSettings.fade(
+            volume: 0.8,
+            fadeDuration: Duration(seconds: 30),
+            volumeEnforced: false,
+          ),
+        ),
+      );
+    } catch (_) {}
+    if (mounted) {
+      await leaveAfterAlarm(Navigator.of(context));
+    } else {
+      setOverLock(false);
+    }
   }
 
   // Dark pill with a round handle (amber rim, mute icon) you slide to stop.
@@ -3432,6 +3906,18 @@ class _RingingPageState extends State<RingingPage>
                     else
                       _slideToStop(),
                     if (locked) _skipArea(),
+                    if (!locked && _snoozeMin > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: TextButton.icon(
+                          onPressed: _snooze,
+                          icon: const Icon(Icons.snooze, color: kInk),
+                          label: Text(
+                            'Snooze $_snoozeMin min',
+                            style: const TextStyle(color: kInk, fontSize: 15),
+                          ),
+                        ),
+                      ),
                     const SizedBox(height: 24),
                   ],
                 ),
@@ -3439,6 +3925,131 @@ class _RingingPageState extends State<RingingPage>
             ),
           ],
         ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------- good-morning screen (shown for a moment after stopping) ----------
+
+class GoodMorningPage extends StatefulWidget {
+  const GoodMorningPage({super.key});
+
+  @override
+  State<GoodMorningPage> createState() => _GoodMorningPageState();
+}
+
+class _GoodMorningPageState extends State<GoodMorningPage> {
+  Timer? _timer;
+  bool _closed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(const Duration(milliseconds: 4000), _close);
+    setOverLock(true);
+    try {
+      WakelockPlus.enable();
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    gGreeting = false;
+    try {
+      WakelockPlus.disable();
+    } catch (_) {}
+    super.dispose();
+  }
+
+  void _close() {
+    if (_closed || !mounted) return;
+    _closed = true;
+    final nav = Navigator.of(context);
+    gGreeting = false;
+    leaveAfterAlarm(nav);
+  }
+
+  static const _days = [
+    'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'
+  ];
+  static const _months = [
+    'January', 'February', 'March', 'April', 'May', 'June', 'July',
+    'August', 'September', 'October', 'November', 'December'
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final date = '${_days[now.weekday - 1]}, ${now.day} ${_months[now.month - 1]}';
+    final instant = MediaQuery.disableAnimationsOf(context);
+    return PopScope(
+      canPop: false,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: overlayFor(false),
+        child: Scaffold(
+          backgroundColor: kNavy,
+          body: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _close,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: const Alignment(0, 0.3),
+                        radius: 1.0,
+                        colors: [
+                          const Color(0xFFD2652B).withOpacity(0.55),
+                          const Color(0xFF7A3317).withOpacity(0.3),
+                          Colors.transparent,
+                        ],
+                        stops: const [0.0, 0.5, 1.0],
+                      ),
+                    ),
+                  ),
+                ),
+                Center(
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween<double>(begin: 0, end: 1),
+                    duration: Duration(milliseconds: instant ? 0 : 900),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, t, child) => Opacity(
+                      opacity: t,
+                      child: Transform.translate(
+                        offset: Offset(0, 14 * (1 - t)),
+                        child: child,
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.wb_sunny_outlined,
+                            color: kAccent, size: 56),
+                        const SizedBox(height: 22),
+                        const Text(
+                          'Good morning',
+                          style: TextStyle(
+                            color: kInk,
+                            fontSize: 36,
+                            fontWeight: FontWeight.w300,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          date,
+                          style: const TextStyle(color: kDim, fontSize: 16),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
