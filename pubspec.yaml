@@ -2,7 +2,7 @@ name: wake_up_app
 description: "Daylight - a gentle alarm that wakes you with nature sounds."
 publish_to: 'none'
 
-version: 6.0.0+5
+version: 7.0.0+6
 
 environment:
   sdk: ^3.14.2
@@ -24,6 +24,7 @@ dependencies:
   timezone: ^0.11.2
   screen_brightness: ^2.1.12
   wakelock_plus: ^1.8.2
+  material_3_expressive: ^1.2.5
 
 dev_dependencies:
   flutter_test:

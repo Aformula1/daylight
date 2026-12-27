@@ -6,7 +6,8 @@ import 'package:alarm/alarm.dart';
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:dynamic_color/dynamic_color.dart';
-import 'package:flutter/material.dart';
+import 'package:material_3_expressive/material_3_expressive.dart' as m3e;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -920,14 +921,17 @@ class _WakeUpAppState extends State<WakeUpApp> with WidgetsBindingObserver {
           title: kAppName,
           navigatorKey: navigatorKey,
           debugShowCheckedModeBanner: false,
-          builder: (context, child) => StyleScope(
-            light: gLight,
-            dot: dot,
-            expressive: expressiveN.value,
-            wallpaper: dynamicN.value,
-            child: AnnotatedRegion<SystemUiOverlayStyle>(
-              value: overlayFor(gLight),
-              child: child ?? SizedBox.shrink(),
+          builder: (context, child) => m3e.M3ETheme(
+            data: m3e.M3EThemeData.fromMaterial(Theme.of(context)),
+            child: StyleScope(
+              light: gLight,
+              dot: dot,
+              expressive: expressiveN.value,
+              wallpaper: dynamicN.value,
+              child: AnnotatedRegion<SystemUiOverlayStyle>(
+                value: overlayFor(gLight),
+                child: child ?? SizedBox.shrink(),
+              ),
             ),
           ),
           theme: buildTheme(gScheme),
@@ -1824,7 +1828,7 @@ class _AlarmListPageState extends State<AlarmListPage>
                     ],
                   ),
                 ),
-                Switch(value: active, onChanged: (v) => _toggle(a, v)),
+                m3e.M3ESwitch(value: active, onChanged: (v) => _toggle(a, v)),
               ],
             ),
           ),
@@ -1870,7 +1874,8 @@ class _AlarmListPageState extends State<AlarmListPage>
             style: TextStyle(color: cDim, fontSize: 15),
           ),
           SizedBox(height: 18),
-          FilledButton.icon(
+          m3e.M3EButton.icon(
+            size: m3e.M3EButtonSize.md,
             onPressed: () => _openEditor(null),
             icon: Icon(Icons.add),
             label: Text('Add alarm'),
@@ -1996,7 +2001,7 @@ class _AlarmListPageState extends State<AlarmListPage>
         if (!_loaded)
           Padding(
             padding: EdgeInsets.symmetric(vertical: 40),
-            child: Center(child: CircularProgressIndicator()),
+            child: Center(child: m3e.M3ELoadingIndicator()),
           ),
         if (_loaded && sorted.isEmpty) _emptyState(),
         for (var i = 0; i < sorted.length; i++)
@@ -2142,7 +2147,7 @@ class SettingsView extends StatelessWidget {
       icon,
       title,
       subtitle,
-      Switch(
+      m3e.M3ESwitch(
         value: value,
         onChanged: (v) {
           HapticFeedback.selectionClick();
@@ -2182,23 +2187,23 @@ class SettingsView extends StatelessWidget {
               SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
-                child: SegmentedButton<int>(
+                child: m3e.M3ESegmentedButton<int>(
                   showSelectedIcon: false,
                   segments: [
-                    ButtonSegment<int>(
+                    m3e.M3ESegment<int>(
                       value: 0,
                       icon: Icon(Icons.dark_mode_outlined),
-                      label: Text('Dark'),
+                      label: 'Dark',
                     ),
-                    ButtonSegment<int>(
+                    m3e.M3ESegment<int>(
                       value: 1,
                       icon: Icon(Icons.light_mode_outlined),
-                      label: Text('Light'),
+                      label: 'Light',
                     ),
-                    ButtonSegment<int>(
+                    m3e.M3ESegment<int>(
                       value: 2,
                       icon: Icon(Icons.brightness_auto_outlined),
-                      label: Text('Auto'),
+                      label: 'Auto',
                     ),
                   ],
                   selected: {themeModeN.value},
@@ -2272,7 +2277,7 @@ class SettingsView extends StatelessWidget {
             'Samsung and some other phones put apps to sleep. Open the app '
                 'settings, tap Battery and choose Unrestricted. On Android 14 '
                 'or newer, also allow full-screen notifications there.',
-            FilledButton.tonal(
+            m3e.M3EButton.tonal(
               onPressed: () => openAppSettings(),
               child: Text('Open'),
             ),
@@ -2515,7 +2520,7 @@ class _PermissionTileState extends State<PermissionTile>
         if (ok)
           Icon(Icons.check_circle, color: cAccent)
         else
-          FilledButton.tonal(onPressed: _ask, child: Text('Allow')),
+          m3e.M3EButton.tonal(onPressed: _ask, child: Text('Allow')),
       ],
     );
   }
@@ -2748,7 +2753,7 @@ class _WelcomePageState extends State<WelcomePage>
               spacing: 8,
               runSpacing: 4,
               children: [
-                FilledButton.tonal(
+                m3e.M3EButton.tonal(
                   onPressed: () async {
                     await st.open();
                     _refresh();
@@ -2756,7 +2761,7 @@ class _WelcomePageState extends State<WelcomePage>
                   child: Text(manual ? 'Open settings' : 'Allow'),
                 ),
                 if (manual)
-                  TextButton(
+                  m3e.M3EButton.text(
                     onPressed: () => _markDone(st, true),
                     child: Text("I've done this"),
                   ),
@@ -2765,7 +2770,7 @@ class _WelcomePageState extends State<WelcomePage>
           ] else if (manual)
             Align(
               alignment: Alignment.centerLeft,
-              child: TextButton(
+              child: m3e.M3EButton.text(
                 onPressed: () => _markDone(st, false),
                 child: Text('Undo'),
               ),
@@ -2792,7 +2797,8 @@ class _WelcomePageState extends State<WelcomePage>
                     if (widget.fromSettings)
                       Align(
                         alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
+                        child: m3e.M3EButton.icon(
+                          style: m3e.M3EButtonStyle.text,
                           onPressed: () => Navigator.of(context).pop(),
                           icon: Icon(Icons.arrow_back),
                           label: Text('Back'),
@@ -2827,10 +2833,8 @@ class _WelcomePageState extends State<WelcomePage>
                 padding: EdgeInsets.fromLTRB(20, 8, 20, 16),
                 child: SizedBox(
                   width: double.infinity,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                      minimumSize: Size.fromHeight(56),
-                    ),
+                  child: m3e.M3EButton.filled(
+                    size: m3e.M3EButtonSize.lg,
                     onPressed: _finish,
                     child: Text(all ? 'All set, continue' : 'Skip for now'),
                   ),
@@ -3270,7 +3274,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
             children: [
               Row(
                 children: [
-                  TextButton(
+                  m3e.M3EButton.text(
                     onPressed: () => Navigator.of(context).pop(),
                     child: Text('Cancel'),
                   ),
@@ -3407,7 +3411,8 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                           ),
                         ],
                       ),
-                      Slider(
+                      m3e.M3ESlider(
+                        size: m3e.M3ESliderSize.m,
                         min: 1,
                         max: 15,
                         value: _fade.toDouble(),
@@ -3419,7 +3424,8 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                       SizedBox(height: 16),
                       Align(
                         alignment: Alignment.centerLeft,
-                        child: FilledButton.tonalIcon(
+                        child: m3e.M3EButton.icon(
+                          style: m3e.M3EButtonStyle.tonal,
                           onPressed: _toggleFadePreview,
                           icon: Icon(
                             _fadePreviewing ? Icons.stop : Icons.play_arrow,
@@ -3444,7 +3450,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                     children: [
                       SizedBox(
                         width: double.infinity,
-                        child: SegmentedButton<int>(
+                        child: m3e.M3ESegmentedButton<int>(
                           showSelectedIcon: false,
                           segments: [
                             for (final c in [
@@ -3452,10 +3458,10 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                               kChallengeMath,
                               kChallengeShake,
                             ])
-                              ButtonSegment<int>(
+                              m3e.M3ESegment<int>(
                                 value: c,
                                 icon: Icon(challengeIcon(c)),
-                                label: Text(challengeLabel(c)),
+                                label: challengeLabel(c),
                               ),
                           ],
                           selected: {_challenge},
@@ -3502,13 +3508,13 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                       children: [
                         SizedBox(
                           width: double.infinity,
-                          child: SegmentedButton<int>(
+                          child: m3e.M3ESegmentedButton<int>(
                             showSelectedIcon: false,
                             segments: [
                               for (final m in [0, 5, 10])
-                                ButtonSegment<int>(
+                                m3e.M3ESegment<int>(
                                   value: m,
-                                  label: Text(m == 0 ? 'Off' : '$m min'),
+                                  label: m == 0 ? 'Off' : '$m min',
                                 ),
                             ],
                             selected: {_snooze},
@@ -3548,7 +3554,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                               ),
                             ),
                           ),
-                          Switch(
+                          m3e.M3ESwitch(
                             value: _bedtime,
                             onChanged: (v) {
                               HapticFeedback.selectionClick();
@@ -3567,13 +3573,13 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                                   SizedBox(height: 12),
                                   SizedBox(
                                     width: double.infinity,
-                                    child: SegmentedButton<int>(
+                                    child: m3e.M3ESegmentedButton<int>(
                                       showSelectedIcon: false,
                                       segments: [
                                         for (final h in [7, 8, 9])
-                                          ButtonSegment<int>(
+                                          m3e.M3ESegment<int>(
                                             value: h,
-                                            label: Text('$h h sleep'),
+                                            label: '$h h sleep',
                                           ),
                                       ],
                                       selected: {_sleepHours},
