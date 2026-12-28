@@ -64,7 +64,7 @@ const Color kGlassBorder = Color(0x40FFFFFF); // thin see-through outline
 final ValueNotifier<int> themeModeN = ValueNotifier<int>(0); // 0 dark, 1 light, 2 system
 final ValueNotifier<bool> dotMatrixN = ValueNotifier<bool>(true);
 final ValueNotifier<bool> sunriseN = ValueNotifier<bool>(true); // gradual screen brightness
-final ValueNotifier<bool> expressiveN = ValueNotifier<bool>(true);
+final ValueNotifier<bool> expressiveN = ValueNotifier<bool>(true); // expressive shapes always on
 final ValueNotifier<bool> dynamicN = ValueNotifier<bool>(false); // wallpaper colours
 bool gLight = false; // worked out in WakeUpApp.build
 ColorScheme gScheme =
@@ -117,21 +117,46 @@ ColorScheme? wallpaperScheme(dynamic d, Brightness brightness) {
 ColorScheme buildScheme(bool light, ColorScheme? wallpaper) {
   if (dynamicN.value && wallpaper != null) return wallpaper;
   final base = ColorScheme.fromSeed(
-    seedColor: kAccent,
+    seedColor: const Color(0xFF0B57D0),
     brightness: light ? Brightness.light : Brightness.dark,
-    dynamicSchemeVariant: DynamicSchemeVariant.vibrant,
   );
-  if (light) return base;
-  // Dark: keep the Daylight navy surfaces and amber accent.
+  if (light) {
+    return base.copyWith(
+      primary: const Color(0xFF0B57D0),
+      onPrimary: const Color(0xFFFFFFFF),
+      primaryContainer: const Color(0xFFD3E3FD),
+      onPrimaryContainer: const Color(0xFF14588F),
+      secondaryContainer: const Color(0xFFD3E3FD),
+      onSecondaryContainer: const Color(0xFF14588F),
+      surface: const Color(0xFFF8FAFD),
+      onSurface: const Color(0xFF1F1F1F),
+      onSurfaceVariant: const Color(0xFF444746),
+      surfaceContainerLowest: const Color(0xFFFFFFFF),
+      surfaceContainerLow: const Color(0xFFF3F6FC),
+      surfaceContainer: const Color(0xFFECF0F9),
+      surfaceContainerHigh: const Color(0xFFE6EBF5),
+      surfaceContainerHighest: const Color(0xFFDFE5F1),
+      outline: const Color(0xFF747775),
+      outlineVariant: const Color(0xFFC4C7C5),
+    );
+  }
   return base.copyWith(
-    primary: kAccent,
-    onPrimary: const Color(0xFF3B2108),
-    surface: const Color(0xFF0B1226),
-    surfaceContainerLowest: const Color(0xFF070C1B),
-    surfaceContainerLow: const Color(0xFF0E1630),
-    surfaceContainer: const Color(0xFF121B38),
-    surfaceContainerHigh: const Color(0xFF182345),
-    surfaceContainerHighest: const Color(0xFF1F2B52),
+    primary: const Color(0xFFA8C7FA),
+    onPrimary: const Color(0xFF062E6F),
+    primaryContainer: const Color(0xFF14588F),
+    onPrimaryContainer: const Color(0xFFD3E3FD),
+    secondaryContainer: const Color(0xFF14588F),
+    onSecondaryContainer: const Color(0xFFD3E3FD),
+    surface: const Color(0xFF0F1420),
+    onSurface: const Color(0xFFE3E3E3),
+    onSurfaceVariant: const Color(0xFFC4C7C5),
+    surfaceContainerLowest: const Color(0xFF0A0E18),
+    surfaceContainerLow: const Color(0xFF141A28),
+    surfaceContainer: const Color(0xFF1A2132),
+    surfaceContainerHigh: const Color(0xFF222A3D),
+    surfaceContainerHighest: const Color(0xFF2B3448),
+    outline: const Color(0xFF8E918F),
+    outlineVariant: const Color(0xFF444746),
   );
 }
 
@@ -776,8 +801,8 @@ Widget heading(String title) {
       title,
       style: TextStyle(
         color: cInk,
-        fontSize: expressiveN.value ? 20 : 18,
-        fontWeight: expressiveN.value ? FontWeight.w700 : FontWeight.w600,
+        fontSize: 20,
+        fontWeight: FontWeight.w700,
       ),
     ),
   );
@@ -820,7 +845,6 @@ Future<void> main() async {
     themeModeN.value = (prefs.getInt('theme_mode') ?? 0).clamp(0, 2).toInt();
     dotMatrixN.value = prefs.getBool('dot_matrix') ?? true;
     sunriseN.value = prefs.getBool('sunrise_brightness') ?? true;
-    expressiveN.value = prefs.getBool('expressive') ?? true;
     dynamicN.value = prefs.getBool('dynamic_color') ?? false;
     gWelcomeDone = prefs.getBool('welcome_done') ?? false;
   } catch (_) {}
@@ -942,12 +966,41 @@ class _WakeUpAppState extends State<WakeUpApp> with WidgetsBindingObserver {
   }
 }
 
+// Material 3 type scale (display / headline / title / body / label).
+const String kFont = 'RobotoFlex';
+TextStyle _t(double size, double height, FontWeight w, [double ls = 0]) =>
+    TextStyle(
+      fontFamily: kFont,
+      fontSize: size,
+      height: height / size,
+      fontWeight: w,
+      letterSpacing: ls,
+    );
+TextTheme m3TextTheme() => TextTheme(
+      displayLarge: _t(57, 64, FontWeight.w400, -0.25),
+      displayMedium: _t(45, 52, FontWeight.w400),
+      displaySmall: _t(36, 44, FontWeight.w400),
+      headlineLarge: _t(32, 40, FontWeight.w400),
+      headlineMedium: _t(28, 36, FontWeight.w400),
+      headlineSmall: _t(24, 32, FontWeight.w400),
+      titleLarge: _t(22, 28, FontWeight.w400),
+      titleMedium: _t(16, 24, FontWeight.w500, 0.15),
+      titleSmall: _t(14, 20, FontWeight.w500, 0.1),
+      bodyLarge: _t(16, 24, FontWeight.w400, 0.5),
+      bodyMedium: _t(14, 20, FontWeight.w400, 0.25),
+      bodySmall: _t(12, 16, FontWeight.w400, 0.4),
+      labelLarge: _t(14, 20, FontWeight.w500, 0.1),
+      labelMedium: _t(12, 16, FontWeight.w500, 0.5),
+      labelSmall: _t(11, 16, FontWeight.w500, 0.5),
+    );
+
 // One place for the look of every standard component.
 ThemeData buildTheme(ColorScheme s) {
   final base = ThemeData(
     useMaterial3: true,
     colorScheme: s,
-    fontFamily: 'Inter',
+    fontFamily: kFont,
+    textTheme: m3TextTheme(),
     scaffoldBackgroundColor: s.surface,
   );
   return base.copyWith(
@@ -977,22 +1030,22 @@ ThemeData buildTheme(ColorScheme s) {
       side: BorderSide.none,
       backgroundColor: s.surfaceContainerHighest,
       selectedColor: s.primaryContainer,
-      labelStyle: TextStyle(fontWeight: FontWeight.w600),
+      labelStyle: TextStyle(fontWeight: FontWeight.w600, color: s.onSurface),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: s.surfaceContainerHigh,
       contentPadding: EdgeInsets.symmetric(horizontal: 22, vertical: 18),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(32),
+        borderRadius: BorderRadius.circular(20),
         borderSide: BorderSide.none,
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(32),
+        borderRadius: BorderRadius.circular(20),
         borderSide: BorderSide.none,
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(32),
+        borderRadius: BorderRadius.circular(20),
         borderSide: BorderSide(color: s.primary, width: 2),
       ),
     ),
@@ -2226,20 +2279,13 @@ class SettingsView extends StatelessWidget {
 
         // 3. Look and feel.
         _section(Icons.auto_awesome_outlined, 'Style',
-            'Clock digits, shapes and motion', [
+            'Clock digits and brightness', [
           _switchRow(
             Icons.grid_on,
             'Dot-matrix numbers',
             'Dotted clock digits. Off shows plain text.',
             dotMatrixN.value,
             setDotMatrix,
-          ),
-          _switchRow(
-            Icons.auto_awesome_outlined,
-            'Expressive shapes and motion',
-            'Rounder shapes, springy taps, grouped lists.',
-            expressiveN.value,
-            setExpressive,
           ),
           _switchRow(
             Icons.wb_twilight,
@@ -3003,28 +3049,30 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
   Widget _wheel({
     required FixedExtentScrollController controller,
     required int count,
+    required int selected,
     required ValueChanged<int> onChanged,
   }) {
     return SizedBox(
-      height: 190,
+      height: 200,
       child: Stack(
         alignment: Alignment.center,
         children: [
           IgnorePointer(
             child: Container(
-              height: 52,
+              height: 64,
+              margin: EdgeInsets.symmetric(horizontal: 14),
               decoration: BoxDecoration(
-                color: cFaint,
-                borderRadius: BorderRadius.circular(14),
+                color: cAccentSoft,
+                borderRadius: BorderRadius.circular(22),
               ),
             ),
           ),
           ListWheelScrollView.useDelegate(
             controller: controller,
-            itemExtent: 52,
-            diameterRatio: 1.6,
+            itemExtent: 64,
+            diameterRatio: 1.9,
             perspective: 0.004,
-            overAndUnderCenterOpacity: 0.35,
+            overAndUnderCenterOpacity: 0.6,
             physics: FixedExtentScrollPhysics(),
             onSelectedItemChanged: (i) {
               HapticFeedback.selectionClick();
@@ -3037,9 +3085,13 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                     child: Text(
                       two(i),
                       style: TextStyle(
-                        color: cInk,
-                        fontSize: 28,
-                        fontWeight: FontWeight.w300,
+                        color: i == selected ? cOnAccentSoft : cDim,
+                        fontSize: i == selected ? 46 : 38,
+                        fontWeight: FontWeight.w400,
+                        fontVariations: [
+                          FontVariation('wdth', 68),
+                          FontVariation('wght', i == selected ? 400 : 300),
+                        ],
                       ),
                     ),
                   ),
@@ -3051,67 +3103,39 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
     );
   }
 
-  Widget _dotBlock(String text, String label) {
-    return Column(
-      children: [
-        ClockText(text: text, showUnlit: true, plainSize: 64),
-        SizedBox(height: 10),
-        Text(
-          label,
-          style: TextStyle(color: cDim, fontSize: 12, letterSpacing: 3),
-        ),
-      ],
-    );
-  }
-
-  Widget _colon() {
-    if (!dotMatrixN.value) {
-      return Padding(
-        padding: EdgeInsets.only(top: 4),
-        child: Text(
-          ':',
-          style: TextStyle(color: cDim, fontSize: 56, fontWeight: FontWeight.w300),
-        ),
-      );
-    }
-    Widget dot() => Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(shape: BoxShape.circle, color: cInk),
-        );
-    return Padding(
-      padding: EdgeInsets.only(top: 26),
-      child: Column(children: [dot(), SizedBox(height: 26), dot()]),
-    );
-  }
-
   Widget _dayDot(int day) {
     final on = _days.contains(day);
-    return Pressable(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        setState(() {
-          if (on) {
-            _days.remove(day);
-          } else {
-            _days.add(day);
-          }
-        });
-      },
-      child: AnimatedContainer(
-        duration: Duration(milliseconds: 200),
-        width: 40,
-        height: 40,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: on ? cAccent : cFaint,
-        ),
-        child: Text(
-          kDayLabels[day - 1].substring(0, 1),
-          style: TextStyle(
-            color: on ? cOnAccent : cInk,
-            fontWeight: FontWeight.w600,
+    const labels = ['M', 'Tu', 'W', 'Th', 'F', 'Sa', 'Su'];
+    return Expanded(
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 2.5),
+        child: Pressable(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            setState(() {
+              if (on) {
+                _days.remove(day);
+              } else {
+                _days.add(day);
+              }
+            });
+          },
+          child: AnimatedContainer(
+            duration: Duration(milliseconds: 200),
+            height: 44,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              color: on ? cAccent : cFaint,
+            ),
+            child: Text(
+              labels[day - 1],
+              style: TextStyle(
+                color: on ? cOnAccent : cInk,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
           ),
         ),
       ),
@@ -3121,7 +3145,11 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
   Widget _preset(String label, Set<int> days) {
     final selected = _days.length == days.length && _days.containsAll(days);
     return FilterChip(
-      label: Text(label),
+      label: Text(label,
+          style: TextStyle(
+              color: selected ? cOnAccentSoft : cInk,
+              fontWeight: FontWeight.w500)),
+      checkmarkColor: cOnAccentSoft,
       selected: selected,
       onSelected: (_) {
         HapticFeedback.selectionClick();
@@ -3274,57 +3302,81 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
             children: [
               Row(
                 children: [
-                  m3e.M3EButton.text(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: Text('Cancel'),
-                  ),
-                  Spacer(),
-                  Text(
-                    widget.isNew ? 'New alarm' : 'Edit alarm',
-                    style: TextStyle(
-                      color: cInk,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
+                  SizedBox(
+                    width: 96,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Material(
+                        color: cAccentSoft,
+                        borderRadius: BorderRadius.circular(16),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () => Navigator.of(context).pop(),
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 9),
+                            child: Text(
+                              'Cancel',
+                              style: TextStyle(
+                                color: cOnAccentSoft,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                  SizedBox(width: 64),
+                  Expanded(
+                    child: Center(
+                      child: Text(
+                        widget.isNew ? 'New Alarm' : 'Edit Alarm',
+                        style: TextStyle(
+                          color: cInk,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: 96),
                 ],
               ),
-              SizedBox(height: 16),
+              SizedBox(height: 12),
               Entrance(
                 index: 0,
-                child: _card(
-                  Column(
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: _dotBlock(two(_hour), 'HOUR')),
-                          _colon(),
-                          Expanded(child: _dotBlock(two(_minute), 'MINUTE')),
-                        ],
-                      ),
-                      SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _wheel(
-                              controller: _hourCtl,
-                              count: 24,
-                              onChanged: (v) => setState(() => _hour = v),
-                            ),
-                          ),
-                          Expanded(
-                            child: _wheel(
-                              controller: _minuteCtl,
-                              count: 60,
-                              onChanged: (v) => setState(() => _minute = v),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: cLowest,
+                    borderRadius: BorderRadius.circular(28),
+                    border: Border.all(color: cLine),
                   ),
+                  child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _wheel(
+                            controller: _hourCtl,
+                            count: 24,
+                            selected: _hour,
+                            onChanged: (v) => setState(() => _hour = v),
+                          ),
+                        ),
+                        Expanded(
+                          child: _wheel(
+                            controller: _minuteCtl,
+                            count: 60,
+                            selected: _minute,
+                            onChanged: (v) => setState(() => _minute = v),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
                 ),
               ),
               sectionTitle('Label'),
@@ -3337,7 +3389,15 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                   hintText: 'e.g. Gym, Work, School',
                   hintStyle: TextStyle(color: cDim),
                   counterText: '',
-                  prefixIcon: Icon(Icons.label_outline, color: cDim),
+                  prefixIcon: Padding(
+                    padding: EdgeInsets.all(10),
+                    child: CircleAvatar(
+                      radius: 18,
+                      backgroundColor: cAccentSoft,
+                      child: Icon(Icons.sell_outlined,
+                          size: 20, color: cOnAccentSoft),
+                    ),
+                  ),
                 ),
               ),
               sectionTitle('Repeat'),
@@ -3348,7 +3408,6 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [for (var d = 1; d <= 7; d++) _dayDot(d)],
                       ),
                       SizedBox(height: 14),
