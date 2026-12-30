@@ -65,6 +65,7 @@ final ValueNotifier<int> themeModeN = ValueNotifier<int>(0); // 0 dark, 1 light,
 final ValueNotifier<bool> dotMatrixN = ValueNotifier<bool>(true);
 final ValueNotifier<bool> sunriseN = ValueNotifier<bool>(true); // gradual screen brightness
 final ValueNotifier<bool> expressiveN = ValueNotifier<bool>(true); // expressive shapes always on
+final ValueNotifier<bool> splitAddN = ValueNotifier<bool>(true); // add button separate
 final ValueNotifier<bool> dynamicN = ValueNotifier<bool>(false); // wallpaper colours
 bool gLight = false; // worked out in WakeUpApp.build
 ColorScheme gScheme =
@@ -252,6 +253,14 @@ Future<void> setExpressive(bool on) async {
   try {
     final p = await SharedPreferences.getInstance();
     await p.setBool('expressive', on);
+  } catch (_) {}
+}
+
+Future<void> setSplitAdd(bool on) async {
+  splitAddN.value = on;
+  try {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('split_add', on);
   } catch (_) {}
 }
 
@@ -845,6 +854,7 @@ Future<void> main() async {
     themeModeN.value = (prefs.getInt('theme_mode') ?? 0).clamp(0, 2).toInt();
     dotMatrixN.value = prefs.getBool('dot_matrix') ?? true;
     sunriseN.value = prefs.getBool('sunrise_brightness') ?? true;
+    splitAddN.value = prefs.getBool('split_add') ?? true;
     dynamicN.value = prefs.getBool('dynamic_color') ?? false;
     gWelcomeDone = prefs.getBool('welcome_done') ?? false;
   } catch (_) {}
@@ -1461,8 +1471,9 @@ class _AlarmListPageState extends State<AlarmListPage>
 
   Future<void> _toggle(AlarmEntry a, bool on) async {
     HapticFeedback.selectionClick();
+    // Flip the switch straight away, then do the slow work.
+    setState(() => a.enabled = on);
     if (on) await _requestPermissions();
-    a.enabled = on;
     await _applyEntry(a);
     if (mounted) setState(() {});
   }
@@ -1985,8 +1996,31 @@ class _AlarmListPageState extends State<AlarmListPage>
     );
   }
 
+  Widget _addButton() {
+    return Semantics(
+      button: true,
+      label: 'Add alarm',
+      child: Pressable(
+        onTap: () {
+          HapticFeedback.lightImpact();
+          _openEditor(null);
+        },
+        child: Container(
+          width: 58,
+          height: 58,
+          decoration: BoxDecoration(
+            color: cAccent,
+            borderRadius: BorderRadius.circular(22),
+          ),
+          child: Icon(Icons.add, size: 30, color: cOnAccent),
+        ),
+      ),
+    );
+  }
+
   Widget _bottomBar() {
-    return Container(
+    final split = splitAddN.value;
+    final bar = Container(
       padding: EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: cBar,
@@ -2004,30 +2038,33 @@ class _AlarmListPageState extends State<AlarmListPage>
         children: [
           _navItem(Icons.alarm, 'Alarms', 0),
           SizedBox(width: 8),
-          Semantics(
-            button: true,
-            label: 'Add alarm',
-            child: Pressable(
-              onTap: () {
-                HapticFeedback.lightImpact();
-                _openEditor(null);
-              },
-              child: Container(
-                width: 58,
-                height: 58,
-                decoration: BoxDecoration(
-                  color: cAccent,
-                  // A squircle, so the + stands apart from the round tabs.
-                  borderRadius: BorderRadius.circular(22),
-                ),
-                child: Icon(Icons.add, size: 30, color: cOnAccent),
-              ),
-            ),
-          ),
-          SizedBox(width: 8),
+          if (!split) ...[_addButton(), SizedBox(width: 8)],
           _navItem(Icons.settings_outlined, 'Settings', 1),
         ],
       ),
+    );
+    if (!split) return bar;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        bar,
+        SizedBox(width: 12),
+        Container(
+          padding: EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: cBar,
+            borderRadius: BorderRadius.circular(32),
+            boxShadow: [
+              BoxShadow(
+                color: Color(0x33000000),
+                blurRadius: 24,
+                offset: Offset(0, 8),
+              ),
+            ],
+          ),
+          child: _addButton(),
+        ),
+      ],
     );
   }
 
@@ -2078,7 +2115,10 @@ class _AlarmListPageState extends State<AlarmListPage>
         : '${next.alarm.slot}-${next.when.millisecondsSinceEpoch}';
     return Scaffold(
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-      floatingActionButton: _bottomBar(),
+      floatingActionButton: ValueListenableBuilder<bool>(
+        valueListenable: splitAddN,
+        builder: (context, _, __) => _bottomBar(),
+      ),
       body: Container(
         decoration: cBackground,
         child: SafeArea(
@@ -2286,6 +2326,13 @@ class SettingsView extends StatelessWidget {
             'Dotted clock digits. Off shows plain text.',
             dotMatrixN.value,
             setDotMatrix,
+          ),
+          _switchRow(
+            Icons.add_circle_outline,
+            'Separate add button',
+            'Shows the add button next to the bottom bar instead of inside it.',
+            splitAddN.value,
+            setSplitAdd,
           ),
           _switchRow(
             Icons.wb_twilight,
