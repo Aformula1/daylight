@@ -12,6 +12,9 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
 
+    // True only while an alarm is ringing (or its good-morning screen shows).
+    private var alarmMode = false
+
     private fun keyguardLocked(): Boolean {
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         return km.isKeyguardLocked
@@ -20,6 +23,7 @@ class MainActivity : FlutterActivity() {
     // Show above the lock screen and turn the screen on. Used only while an alarm rings.
     @Suppress("DEPRECATION")
     private fun overLock(on: Boolean) {
+        alarmMode = on
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(on)
             setTurnScreenOn(on)
@@ -42,10 +46,10 @@ class MainActivity : FlutterActivity() {
         if (keyguardLocked()) overLock(true)
     }
 
-    override fun onResume() {
-        super.onResume()
-        // Brought to the front while locked (for example by the alarm).
-        if (keyguardLocked()) overLock(true)
+    override fun onStop() {
+        super.onStop()
+        // Normal use: never stay above the lock screen.
+        if (!alarmMode) overLock(false)
     }
 
     override fun onNewIntent(intent: Intent) {
