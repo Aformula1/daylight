@@ -22,7 +22,12 @@ It works completely offline. No accounts, no ads, no tracking, and nothing leave
 
 ## Screenshots
 
-_Add screenshots here._
+<p>
+  <img src="screenshots/alarms.png" width="220" alt="Alarm list">
+  <img src="screenshots/new-alarm.png" width="220" alt="New alarm">
+  <img src="screenshots/sounds.png" width="220" alt="Sound list">
+  <img src="screenshots/settings.png" width="220" alt="Settings">
+</p>
 
 ## Install
 
