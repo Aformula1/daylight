@@ -2250,8 +2250,22 @@ class SettingsView extends StatelessWidget {
     );
   }
 
+  // Rebuild whenever one of the settings changes, so the switches follow.
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        splitAddN,
+        sunriseN,
+        dotMatrixN,
+        themeModeN,
+        dynamicN,
+      ]),
+      builder: (context, _) => _content(context),
+    );
+  }
+
+  Widget _content(BuildContext context) {
     StyleScope.watch(context);
     return ListView(
       padding: EdgeInsets.fromLTRB(20, 0, 20, 130),
