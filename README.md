@@ -20,6 +20,15 @@ It works completely offline. No accounts, no ads, no tracking, and nothing leave
 - **Themes:** a light and a dark blue theme, optional wallpaper colours (Material You), and a dot-matrix or plain clock
 - **Permission check:** a welcome walkthrough and a warning if something stops the alarm from ringing
 
+## Screenshots
+
+<p>
+  <img src="screenshots/alarms.png" width="190" alt="Alarm list">
+  <img src="screenshots/new-alarm.png" width="190" alt="New alarm">
+  <img src="screenshots/sounds.png" width="190" alt="Sound list">
+  <img src="screenshots/settings.png" width="190" alt="Settings">
+</p>
+
 ## Install
 
 Download the latest `app-release.apk` from the [Releases](../../releases) page, or from the **Actions** tab (open a green run and download the `daylight-apk` artifact). Open the file on your Android phone and allow installing from this source if Android asks.
