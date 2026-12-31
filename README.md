@@ -20,15 +20,6 @@ It works completely offline. No accounts, no ads, no tracking, and nothing leave
 - **Themes:** a light and a dark blue theme, optional wallpaper colours (Material You), and a dot-matrix or plain clock
 - **Permission check:** a welcome walkthrough and a warning if something stops the alarm from ringing
 
-## Screenshots
-
-<p>
-  <img src="screenshots/alarms.png" width="220" alt="Alarm list">
-  <img src="screenshots/new-alarm.png" width="220" alt="New alarm">
-  <img src="screenshots/sounds.png" width="220" alt="Sound list">
-  <img src="screenshots/settings.png" width="220" alt="Settings">
-</p>
-
 ## Install
 
 Download the latest `app-release.apk` from the [Releases](../../releases) page, or from the **Actions** tab (open a green run and download the `daylight-apk` artifact). Open the file on your Android phone and allow installing from this source if Android asks.
@@ -73,15 +64,9 @@ The workflow in `.github/workflows/build-apk.yml` builds a signed APK on every p
 ## Credits
 
 - Fonts: Roboto Flex and Inter, under the SIL Open Font License
-- Sounds: [add the source and license of your recordings here]
+- Sounds: [Pixabay](pixabay.com)
 - Built with [Flutter](https://flutter.dev)
 
 ## License
 
 Daylight is free software, released under the GNU General Public License v3.0. See the [LICENSE](LICENSE) file for details.
-- Inter font: SIL Open Font License 1.1.
-- Sounds (`assets/rain.mp3`, `assets/morning.mp3`, `assets/ocean.mp3`): sounds are from pixabay. 
-
-## Contributing
-
-Bug reports and ideas are welcome. Please open an issue.
