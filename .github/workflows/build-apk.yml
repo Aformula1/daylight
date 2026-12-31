@@ -3,8 +3,10 @@ name: Build signed APK
 on:
   workflow_dispatch:        # a "Run workflow" button in the Actions tab
   push:
+    branches:
+      - main                # builds on every push to main
     tags:
-      - 'v*'                # also runs when you push a tag like v4.0.0
+      - 'v*'                # and when you push a tag like v4.0.0
 
 permissions:
   contents: write           # needed to attach the APK to a release
@@ -13,9 +15,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -53,4 +55,4 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: build/app/outputs/flutter-apk/app-release.apkb
+          files: build/app/outputs/flutter-apk/app-release.apk
