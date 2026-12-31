@@ -1,3 +1,6 @@
+// Daylight - a gentle wake-up alarm
+// Copyright (C) 2026 <your name>
+// Licensed under the GNU General Public License v3.0. See the LICENSE file.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -374,6 +377,7 @@ class AlarmEntry {
   int? skipMs; // one ring time to skip ("skip next alarm")
   bool bedtime; // optional wind-down reminder
   int sleepHours; // length of the night the reminder aims for
+  int volume; // alarm volume in percent (20-100)
 
   AlarmEntry({
     required this.slot,
@@ -390,6 +394,7 @@ class AlarmEntry {
     this.skipMs,
     this.bedtime = false,
     this.sleepHours = 8,
+    this.volume = 80,
   }) : days = days ?? <int>{};
 
   AlarmEntry copy() => AlarmEntry(
@@ -407,6 +412,7 @@ class AlarmEntry {
         skipMs: skipMs,
         bedtime: bedtime,
         sleepHours: sleepHours,
+        volume: volume,
       );
 
   Map<String, dynamic> toJson() => {
@@ -424,6 +430,7 @@ class AlarmEntry {
         'skipMs': skipMs,
         'bedtime': bedtime,
         'sleepHours': sleepHours,
+        'volume': volume,
       };
 
   factory AlarmEntry.fromJson(Map<String, dynamic> j) => AlarmEntry(
@@ -441,6 +448,7 @@ class AlarmEntry {
         skipMs: j['skipMs'] as int?,
         bedtime: (j['bedtime'] as bool?) ?? false,
         sleepHours: ((j['sleepHours'] as int?) ?? 8).clamp(5, 10).toInt(),
+        volume: ((j['volume'] as int?) ?? 80).clamp(20, 100).toInt(),
       );
 }
 
@@ -1358,7 +1366,7 @@ class _AlarmListPageState extends State<AlarmListPage>
       payload:
           '${a.challenge}|${a.challenge == kChallengeNone ? a.snooze : 0}|${a.label}',
       volumeSettings: VolumeSettings.fade(
-        volume: 0.8,
+        volume: a.volume / 100,
         fadeDuration: fade ?? Duration(minutes: a.fade),
         volumeEnforced: false,
       ),
@@ -2971,6 +2979,8 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
   late int _minute = widget.entry.minute;
   late Set<int> _days = {...widget.entry.days};
   late int _sound = widget.entry.sound;
+  late int _volume = widget.entry.volume;
+  final ValueNotifier<int> _sheetTick = ValueNotifier<int>(0);
   late int _fade = widget.entry.fade;
   late int _challenge = widget.entry.challenge;
   late int _snooze = widget.entry.snooze;
@@ -2993,6 +3003,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
     _previewTimer?.cancel();
     _fadeTimer?.cancel();
     _labelCtl.dispose();
+    _sheetTick.dispose();
     _player.dispose();
     _hourCtl.dispose();
     _minuteCtl.dispose();
@@ -3005,6 +3016,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
     e.minute = _minute;
     e.days = {..._days};
     e.sound = _sound;
+    e.volume = _volume;
     e.fade = _fade;
     e.challenge = _challenge;
     e.snooze = _snooze;
@@ -3020,6 +3032,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
       await _player.stop();
     } catch (_) {}
     if (mounted) setState(() => _previewing = null);
+    if (mounted) _sheetTick.value++;
   }
 
   // Preview of the fade-in: the chosen sound rising from silence in 15 seconds.
@@ -3063,13 +3076,13 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
         final f = DateTime.now().difference(start).inMilliseconds / 15000;
         if (f >= 1) {
           t.cancel();
-          _player.setVolume(0.8);
+          _player.setVolume(_volume / 100);
           Future.delayed(Duration(seconds: 3), () {
             if (mounted && _fadePreviewing) _stopFadePreview();
           });
           return;
         }
-        _player.setVolume(0.8 * f * f); // starts very gently
+        _player.setVolume(_volume / 100 * f * f); // starts very gently
       });
     } catch (_) {
       if (mounted) setState(() => _fadePreviewing = false);
@@ -3086,15 +3099,17 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
     }
     try {
       await _player.stop();
-      await _player.setVolume(1.0);
+      await _player.setVolume(_volume / 100);
       await _player.setReleaseMode(ReleaseMode.loop);
       // AssetSource paths are relative to the assets/ folder.
       await _player.play(AssetSource(kSounds[i].asset.replaceFirst('assets/', '')));
       if (!mounted) return;
       setState(() => _previewing = i);
+      if (mounted) _sheetTick.value++;
       _previewTimer = Timer(Duration(seconds: 12), _stopPreview);
     } catch (_) {
       if (mounted) setState(() => _previewing = null);
+      if (mounted) _sheetTick.value++;
     }
   }
 
@@ -3219,6 +3234,130 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
     );
   }
 
+  // Opens the list of sounds in a bottom sheet.
+  Future<void> _pickSound() async {
+    HapticFeedback.selectionClick();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => ListenableBuilder(
+        listenable: _sheetTick,
+        builder: (context, _) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(4, 0, 4, 12),
+                  child: Text(
+                    'Sound',
+                    style: TextStyle(
+                      color: cInk,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                for (var i = 0; i < kSounds.length; i++) _soundCard(i),
+                SizedBox(height: 4),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: Text('Done'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await _stopPreview();
+  }
+
+  Widget _iconCircle(IconData icon) {
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(shape: BoxShape.circle, color: cAccentSoft),
+      child: Icon(icon, size: 22, color: cOnAccentSoft),
+    );
+  }
+
+  // "Sound > Rain" row and the volume slider.
+  Widget _soundSection() {
+    return _card(
+      Column(
+        children: [
+          Pressable(
+            onTap: _pickSound,
+            child: Row(
+              children: [
+                _iconCircle(Icons.music_note_outlined),
+                SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    'Sound',
+                    style: TextStyle(
+                      color: cInk,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                Text(
+                  kSounds[_sound].label,
+                  style: TextStyle(color: cDim, fontSize: 15),
+                ),
+                SizedBox(width: 4),
+                Icon(Icons.chevron_right, color: cDim),
+              ],
+            ),
+          ),
+          SizedBox(height: 18),
+          Row(
+            children: [
+              _iconCircle(Icons.volume_up_outlined),
+              SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  'Volume',
+                  style: TextStyle(
+                    color: cInk,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              Text(
+                '$_volume%',
+                style: TextStyle(
+                  color: cAccent,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          m3e.M3ESlider(
+            size: m3e.M3ESliderSize.m,
+            min: 20,
+            max: 100,
+            value: _volume.toDouble(),
+            onChanged: (v) {
+              final r = (v / 5).round() * 5;
+              if (r != _volume) HapticFeedback.selectionClick();
+              setState(() => _volume = r);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _soundCard(int i) {
     final s = kSounds[i];
     final selected = _sound == i;
@@ -3229,6 +3368,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
         onTap: () {
           HapticFeedback.selectionClick();
           setState(() => _sound = i);
+          if (mounted) _sheetTick.value++;
         },
         child: AnimatedContainer(
           duration: Duration(milliseconds: 200),
@@ -3485,13 +3625,8 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                   ),
                 ),
               ),
-              sectionTitle('Soundscape'),
-              Entrance(
-                index: 2,
-                child: Column(
-                  children: [for (var i = 0; i < kSounds.length; i++) _soundCard(i)],
-                ),
-              ),
+              sectionTitle('Sound'),
+              Entrance(index: 2, child: _soundSection()),
               sectionTitle('Fade-in'),
               Entrance(
                 index: 3,
@@ -3884,7 +4019,7 @@ class _RingingPageState extends State<RingingPage>
           id: kSnoozeId,
           dateTime: when,
           volumeSettings: VolumeSettings.fade(
-            volume: 0.8,
+            volume: widget.alarm.volumeSettings.volume ?? 0.8,
             fadeDuration: Duration(seconds: 30),
             volumeEnforced: false,
           ),
