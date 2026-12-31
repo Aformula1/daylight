@@ -64,7 +64,7 @@ The workflow in `.github/workflows/build-apk.yml` builds a signed APK on every p
 ## Credits
 
 - Fonts: Roboto Flex and Inter, under the SIL Open Font License
-- Sounds: [Pixabay](pixabay.com)
+- Sounds: [Pixabay](https://pixabay.com)
 - Built with [Flutter](https://flutter.dev)
 
 ## License
