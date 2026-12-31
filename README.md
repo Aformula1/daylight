@@ -1,59 +1,79 @@
 # Daylight
 
-A gentle alarm clock that wakes you with nature sounds instead of a harsh beep. Rain, birds and ocean fade in slowly, so you rise with the morning rather than being jolted out of sleep.
+A gentle wake-up alarm for Android. Daylight wakes you with nature sounds that fade in slowly, like a sunrise, instead of a harsh beep.
 
-Daylight works fully offline and keeps everything on your phone.
-
-> Status: early side project. Android only for now (built with Flutter, so iOS may follow).
+It works completely offline. No accounts, no ads, no tracking, and nothing leaves your phone. See the [privacy policy](PRIVACY.md).
 
 ## Features
 
-- **Gentle wake-up.** Pick a soundscape (Rain, Birds, Ocean) that fades in over 1 to 15 minutes.
-- **Multiple alarms.** Up to 10, each with its own time, repeat days, sound, fade length and label.
-- **Sound preview.** Tap play in the editor to hear a soundscape before choosing it.
-- **Wake-up challenge (optional, per alarm).** Solve 3 quick maths problems or shake your phone 20 times to turn the alarm off. A backup "I'm awake" button appears after 5 minutes so you are never stuck.
-- **Ringing screen.** A big dot-matrix clock, a breathing glow, and a transparent slide-to-stop.
-- **Private by design.** No accounts, no analytics, no ads, no network access. Alarms are stored only on your device.
+- **Nature sounds:** rain, forest, ocean and birdsong, with a preview for each one
+- **Gentle fade-in:** the volume rises slowly over 1 to 15 minutes, and you can preview it before you save
+- **Volume per alarm:** choose how loud each alarm gets
+- **Sunrise brightness:** the alarm screen starts dim and brightens along with the sound
+- **Repeat days:** pick the days an alarm rings, or set it to ring once
+- **Labels:** name your alarms (Gym, Work, School)
+- **Snooze:** off, 5 or 10 minutes
+- **Wake-up challenges:** solve a short maths problem or shake your phone to switch the alarm off
+- **Skip next alarm:** long-press an alarm to skip its next ring
+- **Bedtime reminder:** an optional notification telling you when to start winding down
+- **Works on the lock screen:** the alarm turns the screen on and shows over the lock screen, then gives you a good-morning screen
+- **Themes:** a light and a dark blue theme, optional wallpaper colours (Material You), and a dot-matrix or plain clock
+- **Permission check:** a welcome walkthrough and a warning if something stops the alarm from ringing
 
 ## Screenshots
 
 _Add screenshots here._
 
-## Getting started
+## Install
+
+Download the latest `app-release.apk` from the [Releases](../../releases) page, or from the **Actions** tab (open a green run and download the `daylight-apk` artifact). Open the file on your Android phone and allow installing from this source if Android asks.
+
+## Build it yourself
 
 You need [Flutter](https://docs.flutter.dev/get-started/install) and the Android SDK.
 
 ```
-git clone <your-repo-url>
-cd <your-repo-folder>
+git clone https://github.com/Aformula1/daylight.git
+cd daylight
 flutter pub get
 flutter run
 ```
 
-To build an installable APK:
+To build a release APK:
 
 ```
 flutter build apk --release
 ```
 
-The APK is created at `build/app/outputs/flutter-apk/app-release.apk`.
+Without a signing key the release build is signed with the debug key, which is fine for testing. To sign it with your own key, create `android/key.properties`:
 
-### Samsung and other Android phones
+```
+storePassword=YOUR_PASSWORD
+keyPassword=YOUR_PASSWORD
+keyAlias=YOUR_ALIAS
+storeFile=C:/path/to/your-key.jks
+```
 
-Aggressive battery saving can stop alarms from ringing. In the phone's settings, set Daylight's battery usage to **Unrestricted**. The app shows a short guide the first time it opens.
+Never commit this file or the `.jks` key. Both are already in `.gitignore`.
 
-## Built with
+### Automatic builds
 
-- [Flutter](https://flutter.dev)
-- [alarm](https://pub.dev/packages/alarm) for reliable alarm scheduling
-- [audioplayers](https://pub.dev/packages/audioplayers) for sound previews
-- [sensors_plus](https://pub.dev/packages/sensors_plus) for the shake challenge
-- [shared_preferences](https://pub.dev/packages/shared_preferences) and [permission_handler](https://pub.dev/packages/permission_handler)
-- [Inter](https://rsms.me/inter/) typeface, bundled with the app
+The workflow in `.github/workflows/build-apk.yml` builds a signed APK on every push to `main` and on version tags such as `v4.0.0`. It needs four repository secrets: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD` and `KEY_ALIAS`.
 
-## Credits and licenses
+## Adding a sound
 
-- Code: see [LICENSE](LICENSE).
+1. Put the audio file in `assets/` and list it in `pubspec.yaml`.
+2. Add one line to the `kSounds` list in `lib/main.dart`.
+
+## Credits
+
+- Fonts: Roboto Flex and Inter, under the SIL Open Font License
+- Sounds: [add the source and license of your recordings here]
+- Built with [Flutter](https://flutter.dev)
+
+## License
+
+Daylight is free software, released under the GNU General Public License v3.0. See the [LICENSE](LICENSE) file for details.
 - Inter font: SIL Open Font License 1.1.
 - Sounds (`assets/rain.mp3`, `assets/morning.mp3`, `assets/ocean.mp3`): sounds are from pixabay. 
 
