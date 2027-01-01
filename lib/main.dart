@@ -1,6 +1,3 @@
-// Daylight - a gentle wake-up alarm
-// Copyright (C) 2026 <your name>
-// Licensed under the GNU General Public License v3.0. See the LICENSE file.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -807,6 +804,27 @@ Widget sectionTitle(String title) {
         fontWeight: FontWeight.w600,
       ),
     ),
+  );
+}
+
+// Slider without the number bubble that pops up while dragging.
+Widget calmSlider({
+  required double value,
+  required double min,
+  required double max,
+  required ValueChanged<double> onChanged,
+}) {
+  return SliderTheme(
+    data: SliderThemeData(
+      trackHeight: 16,
+      showValueIndicator: ShowValueIndicator.never,
+      activeTrackColor: cAccent,
+      inactiveTrackColor: cFaint,
+      thumbColor: cAccent,
+      overlayColor: cAccent.withValues(alpha: 0.12),
+      trackShape: RoundedRectSliderTrackShape(),
+    ),
+    child: Slider(value: value, min: min, max: max, onChanged: onChanged),
   );
 }
 
@@ -2057,21 +2075,7 @@ class _AlarmListPageState extends State<AlarmListPage>
       children: [
         bar,
         SizedBox(width: 12),
-        Container(
-          padding: EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: cBar,
-            borderRadius: BorderRadius.circular(32),
-            boxShadow: [
-              BoxShadow(
-                color: Color(0x33000000),
-                blurRadius: 24,
-                offset: Offset(0, 8),
-              ),
-            ],
-          ),
-          child: _addButton(),
-        ),
+        _addButton(),
       ],
     );
   }
@@ -3342,8 +3346,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
               ),
             ],
           ),
-          m3e.M3ESlider(
-            size: m3e.M3ESliderSize.m,
+          calmSlider(
             min: 20,
             max: 100,
             value: _volume.toDouble(),
@@ -3666,8 +3669,7 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                           ),
                         ],
                       ),
-                      m3e.M3ESlider(
-                        size: m3e.M3ESliderSize.m,
+                      calmSlider(
                         min: 1,
                         max: 15,
                         value: _fade.toDouble(),
