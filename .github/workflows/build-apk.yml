@@ -2,9 +2,6 @@ name: Build signed APK
 
 on:
   workflow_dispatch:        # a "Run workflow" button in the Actions tab
-  push:
-    tags:
-      - 'v*'                # also runs when you push a tag like v4.0.0
 
 permissions:
   contents: write           # needed to attach the APK to a release
