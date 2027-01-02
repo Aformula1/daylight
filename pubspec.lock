@@ -9,6 +9,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "5.15.0"
+  android_file_picker:
+    dependency: transitive
+    description:
+      name: android_file_picker
+      sha256: "8c3a8639703013ff89eab7a4ab259bab1360d812987fab96c8af75b58e34d9d0"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.4.2"
   android_intent_plus:
     dependency: "direct main"
     description:
@@ -153,6 +161,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.19.1"
+  cross_file:
+    dependency: transitive
+    description:
+      name: cross_file
+      sha256: f141ea4f277af142a0356955707f6556f37b03947d39d55585981a06ca437bd6
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.3.5+5"
   crypto:
     dependency: transitive
     description:
@@ -233,6 +249,46 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "7.0.1"
+  file_picker:
+    dependency: "direct main"
+    description:
+      name: file_picker
+      sha256: "97854995ab7735490bb57036332a65f035810141d370676ddec816fd361b2e38"
+      url: "https://pub.dev"
+    source: hosted
+    version: "13.6.3"
+  file_picker_darwin:
+    dependency: transitive
+    description:
+      name: file_picker_darwin
+      sha256: aaba39cfab1d393faeb2ab1dd7acbf5e7e0ec72d5dda536fced126a3a34a4e18
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.7.1"
+  file_picker_linux:
+    dependency: transitive
+    description:
+      name: file_picker_linux
+      sha256: bb50ad23ba926b90b572705a7d13e1db4d84261e841d09d72218a749b292b678
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.1.0"
+  file_picker_platform_interface:
+    dependency: transitive
+    description:
+      name: file_picker_platform_interface
+      sha256: "1744bfd4f057e78c4b2e5f668411a7a0f95aa411985d1bf3b8fcbf4c2624fac9"
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.6.0"
+  file_picker_web:
+    dependency: transitive
+    description:
+      name: file_picker_web
+      sha256: "8a1ed3d12401f10ec42a91a568b30207e7937a5a116956b83ba9301344c6da59"
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.4.0"
   fixed_ticker:
     dependency: transitive
     description:
@@ -962,6 +1018,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "6.4.0"
+  windows_file_picker:
+    dependency: transitive
+    description:
+      name: windows_file_picker
+      sha256: b71e85917b0ec2bae23c2c08336c22384590231e6572cc61b6e1060eff66c892
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.2.0"
   xdg_directories:
     dependency: transitive
     description:

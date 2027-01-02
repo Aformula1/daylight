@@ -6,6 +6,7 @@ import 'package:alarm/alarm.dart';
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:dynamic_color/dynamic_color.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:material_3_expressive/material_3_expressive.dart' as m3e;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
@@ -1573,8 +1574,7 @@ class _AlarmListPageState extends State<AlarmListPage>
 
   // ---------- backup and restore ----------
 
-  Future<void> _backup() async {
-    final messenger = ScaffoldMessenger.of(context);
+  String _backupJson() {
     final data = {
       'app': 'daylight',
       'version': 1,
@@ -1588,7 +1588,47 @@ class _AlarmListPageState extends State<AlarmListPage>
         'dynamic_color': dynamicN.value,
       },
     };
-    final text = jsonEncode(data);
+    return jsonEncode(data);
+  }
+
+  void _say(String m) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(m)));
+  }
+
+  // Save the backup as a file (pick Downloads, Drive, ...).
+  Future<void> _backupFile() async {
+    try {
+      final bytes = Uint8List.fromList(utf8.encode(_backupJson()));
+      final saved = await FilePicker.saveFile(
+        dialogTitle: 'Save backup',
+        fileName: 'daylight-backup.json',
+        bytes: bytes,
+      );
+      if (saved != null) _say('Backup saved.');
+    } catch (_) {
+      _say('Could not save the file. Try "Copy backup as text" instead.');
+    }
+  }
+
+  Future<void> _restoreFile() async {
+    String? text;
+    try {
+      final file = await FilePicker.pickFile();
+      if (file == null) return;
+      text = utf8.decode(await file.readAsBytes());
+    } catch (_) {
+      _say('Could not read that file.');
+      return;
+    }
+    await _restoreFrom(text);
+  }
+
+  Future<void> _backup() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final text = _backupJson();
     await Clipboard.setData(ClipboardData(text: text));
     // Also offer the share sheet (Drive, Keep, email, ...).
     try {
@@ -1606,21 +1646,21 @@ class _AlarmListPageState extends State<AlarmListPage>
   }
 
   Future<void> _restore() async {
-    final messenger = ScaffoldMessenger.of(context);
-    void say(String m) => messenger
-      ..clearSnackBars()
-      ..showSnackBar(SnackBar(content: Text(m)));
-
     final clip = await Clipboard.getData('text/plain');
+    await _restoreFrom(clip?.text ?? '');
+  }
+
+  Future<void> _restoreFrom(String text) async {
+    void say(String m) => _say(m);
     Map<String, dynamic>? data;
     try {
-      final decoded = jsonDecode(clip?.text ?? '');
+      final decoded = jsonDecode(text);
       if (decoded is Map<String, dynamic> && decoded['app'] == 'daylight') {
         data = decoded;
       }
     } catch (_) {}
     if (data == null) {
-      say('No Daylight backup on the clipboard. Copy the backup text first.');
+      say('That is not a Daylight backup.');
       return;
     }
 
@@ -2268,6 +2308,8 @@ class _AlarmListPageState extends State<AlarmListPage>
                       onTest: _showTestSheet,
                       onBackup: _backup,
                       onRestore: _restore,
+                      onBackupFile: _backupFile,
+                      onRestoreFile: _restoreFile,
                     ),
             ),
           ),
@@ -2299,11 +2341,15 @@ class SettingsView extends StatelessWidget {
   final VoidCallback onTest;
   final VoidCallback onBackup;
   final VoidCallback onRestore;
+  final VoidCallback onBackupFile;
+  final VoidCallback onRestoreFile;
   const SettingsView({
     super.key,
     required this.onTest,
     required this.onBackup,
     required this.onRestore,
+    required this.onBackupFile,
+    required this.onRestoreFile,
   });
 
   static final Future<PackageInfo> _info = PackageInfo.fromPlatform();
@@ -2568,20 +2614,37 @@ class SettingsView extends StatelessWidget {
         _section(Icons.backup_outlined, 'Backup',
             'Save or restore your alarms', [
           Pressable(
+            onTap: onBackupFile,
+            child: _row(
+              Icons.save_alt_outlined,
+              'Save backup file',
+              'Saves your alarms and settings to a file you choose.',
+              Icon(Icons.chevron_right, color: cDim),
+            ),
+          ),
+          Pressable(
+            onTap: onRestoreFile,
+            child: _row(
+              Icons.folder_open_outlined,
+              'Restore from file',
+              'Pick a Daylight backup file.',
+              Icon(Icons.chevron_right, color: cDim),
+            ),
+          ),
+          Pressable(
             onTap: onBackup,
             child: _row(
-              Icons.upload_outlined,
-              'Back up alarms',
-              'Copies your alarms and settings as text. Paste it into a note '
-                  'or send it to yourself.',
+              Icons.copy_outlined,
+              'Copy backup as text',
+              'Copies the backup so you can paste it into a note.',
               Icon(Icons.chevron_right, color: cDim),
             ),
           ),
           Pressable(
             onTap: onRestore,
             child: _row(
-              Icons.download_outlined,
-              'Restore from backup',
+              Icons.paste_outlined,
+              'Restore from copied text',
               'Copy your backup text first, then tap here.',
               Icon(Icons.chevron_right, color: cDim),
             ),
