@@ -971,7 +971,13 @@ class _WakeUpAppState extends State<WakeUpApp> with WidgetsBindingObserver {
           navigatorKey: navigatorKey,
           debugShowCheckedModeBanner: false,
           builder: (context, child) => m3e.M3ETheme(
-            data: m3e.M3EThemeData.fromMaterial(Theme.of(context)),
+            data: m3e.M3EThemeData.fromMaterial(Theme.of(context)).copyWith(
+              // Hide the number bubble that pops up above a slider.
+              sliderTheme: m3e.M3ESliderTheme.defaults.copyWith(
+                valueIndicatorWidth: 0,
+                valueIndicatorHeight: 0,
+              ),
+            ),
             child: StyleScope(
               light: gLight,
               dot: dot,
@@ -3507,7 +3513,6 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
           ),
           m3e.M3ESlider(
             size: m3e.M3ESliderSize.m,
-            label: '', // no number bubble
             min: 20,
             max: 100,
             value: _volume.toDouble(),
@@ -3832,7 +3837,6 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                       ),
                       m3e.M3ESlider(
                         size: m3e.M3ESliderSize.m,
-                        label: '', // no number bubble
                         min: 1,
                         max: 15,
                         value: _fade.toDouble(),
