@@ -19,6 +19,7 @@ It works completely offline. No accounts, no ads, no tracking, and nothing leave
 - **Works on the lock screen:** the alarm turns the screen on and shows over the lock screen, then gives you a good-morning screen
 - **Themes:** a light and a dark blue theme, optional wallpaper colours (Material You), and a dot-matrix or plain clock
 - **Permission check:** a welcome walkthrough and a warning if something stops the alarm from ringing
+- **Backup and restore:** can be done with a file or text
 
 ## Screenshots
 
