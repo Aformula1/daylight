@@ -66,6 +66,7 @@ final ValueNotifier<bool> dotMatrixN = ValueNotifier<bool>(true);
 final ValueNotifier<bool> sunriseN = ValueNotifier<bool>(true); // gradual screen brightness
 final ValueNotifier<bool> expressiveN = ValueNotifier<bool>(true); // expressive shapes always on
 final ValueNotifier<bool> splitAddN = ValueNotifier<bool>(true); // add button separate
+final ValueNotifier<bool> stopButtonN = ValueNotifier<bool>(false); // Stop button instead of slide
 final ValueNotifier<bool> dynamicN = ValueNotifier<bool>(false); // wallpaper colours
 bool gLight = false; // worked out in WakeUpApp.build
 ColorScheme gScheme =
@@ -261,6 +262,14 @@ Future<void> setSplitAdd(bool on) async {
   try {
     final p = await SharedPreferences.getInstance();
     await p.setBool('split_add', on);
+  } catch (_) {}
+}
+
+Future<void> setStopButton(bool on) async {
+  stopButtonN.value = on;
+  try {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('stop_button', on);
   } catch (_) {}
 }
 
@@ -807,27 +816,6 @@ Widget sectionTitle(String title) {
   );
 }
 
-// Slider without the number bubble that pops up while dragging.
-Widget calmSlider({
-  required double value,
-  required double min,
-  required double max,
-  required ValueChanged<double> onChanged,
-}) {
-  return SliderTheme(
-    data: SliderThemeData(
-      trackHeight: 16,
-      showValueIndicator: ShowValueIndicator.never,
-      activeTrackColor: cAccent,
-      inactiveTrackColor: cFaint,
-      thumbColor: cAccent,
-      overlayColor: cAccent.withValues(alpha: 0.12),
-      trackShape: RoundedRectSliderTrackShape(),
-    ),
-    child: Slider(value: value, min: min, max: max, onChanged: onChanged),
-  );
-}
-
 // Heading used on the main screen ("Next wakeup", "All alarms").
 Widget heading(String title) {
   return Padding(
@@ -881,6 +869,7 @@ Future<void> main() async {
     dotMatrixN.value = prefs.getBool('dot_matrix') ?? true;
     sunriseN.value = prefs.getBool('sunrise_brightness') ?? true;
     splitAddN.value = prefs.getBool('split_add') ?? true;
+    stopButtonN.value = prefs.getBool('stop_button') ?? false;
     dynamicN.value = prefs.getBool('dynamic_color') ?? false;
     gWelcomeDone = prefs.getBool('welcome_done') ?? false;
   } catch (_) {}
@@ -1576,6 +1565,135 @@ class _AlarmListPageState extends State<AlarmListPage>
     if (mounted) setState(() {});
   }
 
+  // ---------- backup and restore ----------
+
+  Future<void> _backup() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final data = {
+      'app': 'daylight',
+      'version': 1,
+      'alarms': _alarms.map((a) => a.toJson()).toList(),
+      'settings': {
+        'theme_mode': themeModeN.value,
+        'dot_matrix': dotMatrixN.value,
+        'sunrise_brightness': sunriseN.value,
+        'split_add': splitAddN.value,
+        'stop_button': stopButtonN.value,
+        'dynamic_color': dynamicN.value,
+      },
+    };
+    final text = jsonEncode(data);
+    await Clipboard.setData(ClipboardData(text: text));
+    // Also offer the share sheet (Drive, Keep, email, ...).
+    try {
+      await AndroidIntent(
+        action: 'action_send',
+        type: 'text/plain',
+        arguments: <String, dynamic>{'android.intent.extra.TEXT': text},
+      ).launchChooser('Save backup');
+    } catch (_) {}
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(
+        content: Text('Backup copied. Keep it somewhere safe.'),
+      ));
+  }
+
+  Future<void> _restore() async {
+    final messenger = ScaffoldMessenger.of(context);
+    void say(String m) => messenger
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(m)));
+
+    final clip = await Clipboard.getData('text/plain');
+    Map<String, dynamic>? data;
+    try {
+      final decoded = jsonDecode(clip?.text ?? '');
+      if (decoded is Map<String, dynamic> && decoded['app'] == 'daylight') {
+        data = decoded;
+      }
+    } catch (_) {}
+    if (data == null) {
+      say('No Daylight backup on the clipboard. Copy the backup text first.');
+      return;
+    }
+
+    final restored = <AlarmEntry>[];
+    final usedSlots = <int>{};
+    try {
+      for (final item in (data['alarms'] as List? ?? [])) {
+        final a = AlarmEntry.fromJson(item as Map<String, dynamic>);
+        if (a.slot < 0 || a.slot > 99 || !usedSlots.add(a.slot)) continue;
+        a.hour = a.hour.clamp(0, 23).toInt();
+        a.minute = a.minute.clamp(0, 59).toInt();
+        a.sound = a.sound.clamp(0, kSounds.length - 1).toInt();
+        a.days = a.days.where((d) => d >= 1 && d <= 7).toSet();
+        a.skipMs = null;
+        restored.add(a);
+        if (restored.length >= maxAlarms) break;
+      }
+    } catch (_) {
+      say('That backup looks damaged and was not restored.');
+      return;
+    }
+    if (!mounted) return;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Restore backup?'),
+        content: Text(
+          'This replaces your ${_alarms.length} current alarm(s) with '
+          '${restored.length} from the backup, and restores your settings.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text('Restore'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    for (final a in _alarms) {
+      await _cancelEntry(a);
+    }
+    _alarms = restored;
+    for (final a in _alarms) {
+      if (a.enabled && a.days.isEmpty && _nextRing(a) == null) {
+        a.enabled = false;
+        a.onceAtMs = null;
+      }
+      await _applyEntry(a);
+    }
+    await _saveAll();
+
+    final st = data['settings'];
+    if (st is Map) {
+      if (st['theme_mode'] is int) {
+        await setThemeMode((st['theme_mode'] as int).clamp(0, 2).toInt());
+      }
+      if (st['dot_matrix'] is bool) await setDotMatrix(st['dot_matrix'] as bool);
+      if (st['sunrise_brightness'] is bool) {
+        await setSunrise(st['sunrise_brightness'] as bool);
+      }
+      if (st['split_add'] is bool) await setSplitAdd(st['split_add'] as bool);
+      if (st['stop_button'] is bool) {
+        await setStopButton(st['stop_button'] as bool);
+      }
+      if (st['dynamic_color'] is bool) {
+        await setDynamic(st['dynamic_color'] as bool);
+      }
+    }
+    if (mounted) setState(() {});
+    say('Restored ${_alarms.length} alarm(s).');
+  }
+
   Future<void> _testRing(int challenge) async {
     await _requestPermissions();
     final base = _alarms.isNotEmpty ? _alarms.first.copy() : AlarmEntry(slot: 0);
@@ -2142,6 +2260,8 @@ class _AlarmListPageState extends State<AlarmListPage>
                   : SettingsView(
                       key: ValueKey<String>('settings-tab'),
                       onTest: _showTestSheet,
+                      onBackup: _backup,
+                      onRestore: _restore,
                     ),
             ),
           ),
@@ -2171,7 +2291,14 @@ Widget pageTitle(String dotText, String plainText, double dotWidth) {
 
 class SettingsView extends StatelessWidget {
   final VoidCallback onTest;
-  const SettingsView({super.key, required this.onTest});
+  final VoidCallback onBackup;
+  final VoidCallback onRestore;
+  const SettingsView({
+    super.key,
+    required this.onTest,
+    required this.onBackup,
+    required this.onRestore,
+  });
 
   static final Future<PackageInfo> _info = PackageInfo.fromPlatform();
 
@@ -2268,6 +2395,7 @@ class SettingsView extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([
         splitAddN,
+        stopButtonN,
         sunriseN,
         dotMatrixN,
         themeModeN,
@@ -2354,6 +2482,13 @@ class SettingsView extends StatelessWidget {
             setDotMatrix,
           ),
           _switchRow(
+            Icons.touch_app_outlined,
+            'Stop with a button',
+            'Tap a Stop button on the alarm screen instead of sliding.',
+            stopButtonN.value,
+            setStopButton,
+          ),
+          _switchRow(
             Icons.add_circle_outline,
             'Separate add button',
             'Shows the add button next to the bottom bar instead of inside it.',
@@ -2423,7 +2558,31 @@ class SettingsView extends StatelessWidget {
           ),
         ]),
 
-        // 4. About.
+        // 4. Backup.
+        _section(Icons.backup_outlined, 'Backup',
+            'Save or restore your alarms', [
+          Pressable(
+            onTap: onBackup,
+            child: _row(
+              Icons.upload_outlined,
+              'Back up alarms',
+              'Copies your alarms and settings as text. Paste it into a note '
+                  'or send it to yourself.',
+              Icon(Icons.chevron_right, color: cDim),
+            ),
+          ),
+          Pressable(
+            onTap: onRestore,
+            child: _row(
+              Icons.download_outlined,
+              'Restore from backup',
+              'Copy your backup text first, then tap here.',
+              Icon(Icons.chevron_right, color: cDim),
+            ),
+          ),
+        ]),
+
+        // 5. About.
         _section(Icons.info_outline, 'About',
             'Privacy', [
           _row(
@@ -3346,7 +3505,9 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
               ),
             ],
           ),
-          calmSlider(
+          m3e.M3ESlider(
+            size: m3e.M3ESliderSize.m,
+            label: '', // no number bubble
             min: 20,
             max: 100,
             value: _volume.toDouble(),
@@ -3669,7 +3830,9 @@ class _EditAlarmPageState extends State<EditAlarmPage> {
                           ),
                         ],
                       ),
-                      calmSlider(
+                      m3e.M3ESlider(
+                        size: m3e.M3ESliderSize.m,
+                        label: '', // no number bubble
                         min: 1,
                         max: 15,
                         value: _fade.toDouble(),
@@ -4035,6 +4198,32 @@ class _RingingPageState extends State<RingingPage>
     }
   }
 
+  // Big Stop button, for people who prefer tapping (or use a screen reader).
+  Widget _stopButton() {
+    return Semantics(
+      button: true,
+      label: 'Stop alarm',
+      child: SizedBox(
+        width: double.infinity,
+        height: 68,
+        child: FilledButton.icon(
+          onPressed: () {
+            HapticFeedback.mediumImpact();
+            _stop();
+          },
+          style: FilledButton.styleFrom(
+            backgroundColor: kAccent,
+            foregroundColor: const Color(0xFF3B2108),
+            shape: const StadiumBorder(),
+            textStyle: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+          ),
+          icon: const Icon(Icons.alarm_off, size: 26),
+          label: const Text('Stop'),
+        ),
+      ),
+    );
+  }
+
   // Dark pill with a round handle (amber rim, mute icon) you slide to stop.
   Widget _slideToStop() {
     return LayoutBuilder(
@@ -4246,6 +4435,8 @@ class _RingingPageState extends State<RingingPage>
                           if (mounted) setState(() => _skipUnlocked = true);
                         },
                       )
+                    else if (stopButtonN.value)
+                      _stopButton()
                     else
                       _slideToStop(),
                     if (locked) _skipArea(),
