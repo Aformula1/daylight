@@ -2,6 +2,9 @@ name: Build signed APK
 
 on:
   workflow_dispatch:        # a "Run workflow" button in the Actions tab
+  push:
+    branches:
+      - main                # builds on every push to main
 
 permissions:
   contents: write           # needed to attach the APK to a release
@@ -41,13 +44,22 @@ jobs:
       - run: flutter analyze --no-fatal-infos
       - run: flutter build apk --release
 
+      - name: Name the APK after the app version
+        id: ver
+        run: |
+          VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: *//' | cut -d+ -f1)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          cp build/app/outputs/flutter-apk/app-release.apk "daylight-$VERSION.apk"
+
       - uses: actions/upload-artifact@v4
         with:
           name: daylight-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: daylight-${{ steps.ver.outputs.version }}.apk
 
-      - name: Attach to GitHub release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish the release
         uses: softprops/action-gh-release@v2
         with:
-          files: build/app/outputs/flutter-apk/app-release.apk
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: Daylight ${{ steps.ver.outputs.version }}
+          generate_release_notes: true
+          files: daylight-${{ steps.ver.outputs.version }}.apk
