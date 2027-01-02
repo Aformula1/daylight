@@ -2,7 +2,11 @@ name: wake_up_app
 description: "Daylight - a gentle alarm that wakes you with nature sounds."
 publish_to: 'none'
 
+<<<<<<< HEAD
 version: 7.7.0+8
+=======
+version: 7.6.0+7
+>>>>>>> ea63a8d1e9106370e783d227dee04aa8f1085f35
 
 environment:
   sdk: ^3.14.2
